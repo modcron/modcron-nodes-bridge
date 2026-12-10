@@ -1,0 +1,6 @@
+Modcron Bridge nodes
+Copyright 2026 Luumo Factory Limited
+
+This product is a plugin for Modcron and is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party software: none is bundled yet. It uses the protocol module of modcron-bridge-java (Apache 2.0).
