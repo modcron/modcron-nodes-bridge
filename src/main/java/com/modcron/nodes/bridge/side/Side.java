@@ -149,7 +149,7 @@ public final class Side implements AutoCloseable {
         host.serverName(), SOFTWARE, settings.maxMessageBytes(), settings.windowBytes(), null);
     this.status = new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(),
         null);
-    var _ = scheduler.scheduleWithFixedDelay(this::showStatus, 30, 30, TimeUnit.SECONDS);
+    var _ = scheduler.scheduleWithFixedDelay(this::showStatus, 1, 1, TimeUnit.SECONDS);
     if (settings.role() == Role.CONNECT) {
       URI address = settings.address() != null ? settings.address()
           : keys.pasted() != null ? keys.pasted().address() : null;
@@ -393,6 +393,11 @@ public final class Side implements AutoCloseable {
   }
 
   private void showStatus() {
+    host.statusText(statusText());
+  }
+
+  /** {@return the pairing's status line now, at most 120 characters} */
+  public String statusText() {
     Status now = status;
     int waiting = sending.waiting();
     String text = switch (now.state()) {
@@ -403,7 +408,7 @@ public final class Side implements AutoCloseable {
           + " offline for " + ago(now.since()) + ", " + waiting + " waiting"
           + (now.reason() == null ? "" : ": " + now.reason());
     };
-    host.statusText(text.length() > 120 ? text.substring(0, 119) + "…" : text);
+    return text.length() > 120 ? text.substring(0, 119) + "…" : text;
   }
 
   private String ago(Instant since) {

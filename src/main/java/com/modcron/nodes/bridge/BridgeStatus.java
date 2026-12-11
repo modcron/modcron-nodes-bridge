@@ -39,6 +39,12 @@ public class BridgeStatus implements TriggerNode<BridgeStatus.Config> {
   public void start(TriggerHost<Config> host) {
     // the pairing sends its state through this node; it holds no listener
     this.host = host;
+    NodeLines.watch(host, host.config().pairing());
+  }
+
+  @Override
+  public void stop(TriggerHost<Config> host) {
+    NodeLines.unwatch(host);
   }
 
   @Override

@@ -80,6 +80,12 @@ public class BridgeCall implements ProcessNode<BridgeCall.Config> {
   @Override
   public void start(NodeHost<Config> host) {
     this.host = host;
+    NodeLines.watch(host, host.config().pairing());
+  }
+
+  @Override
+  public void stop(NodeHost<Config> host) {
+    NodeLines.unwatch(host);
   }
 
   @Override

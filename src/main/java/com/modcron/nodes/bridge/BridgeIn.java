@@ -63,6 +63,12 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
   public void start(TriggerHost<Config> host) {
     // messages come from the pairing, which hands each to this node; it holds no listener
     this.host = host;
+    NodeLines.watch(host, host.config().pairing());
+  }
+
+  @Override
+  public void stop(TriggerHost<Config> host) {
+    NodeLines.unwatch(host);
   }
 
   @Override
