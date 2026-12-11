@@ -87,4 +87,36 @@ class RecordingTest {
       await(() -> out.inboxSize() == 0, Duration.ofSeconds(10), "acknowledged");
     }
   }
+
+  @Test
+  void aSenderWhoseDiskIsFullGoesOnSendingAndSaysSo() throws Exception {
+    AtomicBoolean full = new AtomicBoolean();
+    try (TwoServers s = new TwoServers(dir)) {
+      s.beta.tune(t -> t.disk(file -> {
+        if (full.get() && file.equals("sent.ids")) {
+          throw new IOException("No space left on device");
+        }
+      }));
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
+          null));
+      s.pairAndStart();
+      full.set(true);
+      for (int i = 0; i < 15; i++) {
+        out.send(json("{\"n\": " + i + "}"));
+      }
+      await(() -> s.alpha.arrived().size() >= 15, Duration.ofSeconds(10),
+          "sent while the disk is full");
+      assertThat(s.beta.logLines()).anyMatch(l -> l.contains(
+          "cannot record when it first sent a message"));
+      full.set(false);
+      for (int i = 15; i < 30; i++) {
+        out.send(json("{\"n\": " + i + "}"));
+      }
+      await(() -> s.alpha.arrived().size() >= 30, Duration.ofSeconds(10), "all thirty");
+      ReliabilityTest.sleep(1000);
+      assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(30));
+      await(() -> out.inboxSize() == 0, Duration.ofSeconds(10), "the sender's inbox empty");
+    }
+  }
 }

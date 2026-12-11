@@ -44,6 +44,8 @@ final class Sending implements AutoCloseable {
   private final Clock clock;
   private final ScheduledExecutorService scheduler;
   private final IdBook firstSent;
+  private final java.util.function.Consumer<String> warn;
+  private volatile String lastWarning;
   private final BiConsumer<Outgoing, Outcome> recorded;
   private final java.util.function.Consumer<Outgoing> finished;
   private final Duration firstBusyWait;
@@ -120,10 +122,12 @@ final class Sending implements AutoCloseable {
    *     sending's lock, so it is never both let go and not yet recorded): must be quick
    * @param finished told afterwards, outside the lock, that a message's outcome is known
    * @param firstBusyWait the first wait after {@code busy} (protocol: 1 s)
+   * @param warn the pairing's log, for what it cannot keep on disk
    */
   Sending(Clock clock, ScheduledExecutorService scheduler, IdBook firstSent,
       BiConsumer<Outgoing, Outcome> recorded, java.util.function.Consumer<Outgoing> finished,
-      Duration firstBusyWait) {
+      Duration firstBusyWait, java.util.function.Consumer<String> warn) {
+    this.warn = warn;
     this.clock = clock;
     this.scheduler = scheduler;
     this.firstSent = firstSent;
@@ -513,6 +517,10 @@ final class Sending implements AutoCloseable {
         send(on, item);
       } catch (SessionClosed e) {
         // detach puts it back
+      } catch (RuntimeException e) {
+        // never let the sending thread die: end the connection in words; detach puts it back
+        warnOnce("Sending failed: " + e.getMessage());
+        on.close("this side failed sending: " + e.getMessage());
       }
     }
   }
@@ -554,7 +562,13 @@ final class Sending implements AutoCloseable {
       Outgoing out = item.out;
       frame = frame(out, clock);
       if (firstSent.get(out.id()) == null) {
-        firstSent.put(out.id(), "sent");
+        // only for giving up after 24 hours: a refused write (a full disk) keeps it in memory,
+        // says so, and sending goes on
+        String cannot = firstSent.tryPut(out.id(), "sent");
+        if (cannot != null) {
+          warnOnce("This side cannot record when it first sent a message (" + cannot + "):"
+              + " sending goes on; after a restart the 24 hours count again from then.");
+        }
       }
     } else {
       frame = item.answer;
@@ -588,6 +602,13 @@ final class Sending implements AutoCloseable {
     return new Frame.Msg(out.id(), out.to(), out.isCall(), left, out.payload(), out.tags(),
         out.priority(), out.traceId(), out.history(),
         out.attachments().stream().map(Attached::info).toList());
+  }
+
+  private void warnOnce(String words) {
+    if (!words.equals(lastWarning)) {
+      lastWarning = words;
+      warn.accept(words);
+    }
   }
 
   /** Gives up messages first sent more than 24 hours ago, at most once a minute. */
