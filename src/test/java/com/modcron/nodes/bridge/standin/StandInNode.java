@@ -139,9 +139,17 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
    * @return the message as it waits
    */
   public Message send(JsonNode payload) {
-    String ids = server.newId("m");
-    return deliver(new StandInMessage(ids, null, server.newId("t"), payload, Set.of(), 5, Map.of(),
-        null, List.of(), null, 0));
+    return deliver(message(payload));
+  }
+
+  /**
+   * {@return a new message, not yet delivered}
+   *
+   * @param payload its payload
+   */
+  public Message message(JsonNode payload) {
+    return new StandInMessage(server.newId("m"), null, server.newId("t"), payload, Set.of(), 5,
+        Map.of(), null, List.of(), null, 0);
   }
 
   /**

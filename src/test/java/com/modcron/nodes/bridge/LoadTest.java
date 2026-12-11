@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.bridge;
+
+import static com.modcron.nodes.bridge.TwoServers.await;
+import static com.modcron.nodes.bridge.TwoServers.json;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Attachment;
+import com.modcron.node.Message;
+import com.modcron.nodes.bridge.standin.StandInNode;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.HexFormat;
+import java.util.Random;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Large attachments, a message too large, a slow receiver and a switched-off Bridge In. */
+class LoadTest {
+  @TempDir Path dir;
+
+  @Test
+  void a16MibAttachmentCrossesWholeAndAnAnswerCarriesOneBack() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null),
+          (m, reply) -> reply.answer(m.withPayload(json("{\"got\": "
+              + m.attachments().get("data.bin").size() + "}")).withoutAttachment("data.bin")
+              .withAttachment("receipt.txt", "text/plain", "thanks".getBytes(
+                  java.nio.charset.StandardCharsets.UTF_8))));
+      StandInNode<?> call = s.beta.call("b-call", new BridgeCall.Config("to-alpha", "files",
+          null, null, Duration.ofSeconds(60)));
+      s.pairAndStart();
+
+      byte[] data = new byte[16 << 20];
+      new Random(3).nextBytes(data);
+      call.deliver(call.message(json("{\"name\": \"data.bin\"}")).withAttachment("data.bin", "application/octet-stream", data));
+      await(() -> call.out().size() == 1 || !call.errors().isEmpty(), Duration.ofSeconds(60),
+          "the answer");
+      assertThat(call.errors()).isEmpty();
+      Attachment arrived = s.alpha.arrived().getFirst().message().attachments().get("data.bin");
+      assertThat(sha256(arrived.copyBytes())).isEqualTo(sha256(data));
+      Message answer = call.out().getFirst().message();
+      assertThat(answer.payload().get("got").asLong()).isEqualTo(data.length);
+      assertThat(new String(answer.attachments().get("receipt.txt").copyBytes(),
+          java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("thanks");
+    }
+  }
+
+  @Test
+  void aMessageLargerThanTheOtherSideTakesIsAnErrorInWords() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "files", null,
+          null));
+      s.pairAndStart();
+      s.alpha.redeployPairing("to-beta", new BridgePairing("listen", "beta",
+          s.alpha.address("beta"), null, null, 1, 4));
+      await(() -> TwoServers.up(s.beta, "to-alpha")
+          && TwoServers.side(s.beta, "to-alpha").lastOffers() != null, Duration.ofSeconds(20),
+          "up again, alpha taking at most 1 MiB");
+      out.deliver(out.message(json("{}")).withAttachment("big.bin", "application/octet-stream",
+          new byte[2 << 20]));
+      await(() -> out.errors().size() == 1, Duration.ofSeconds(10), "the error");
+      assertThat(out.errors().getFirst().what()).matches("too large: \\d+ bytes; alpha takes at"
+          + " most 1048576");
+      assertThat(s.alpha.arrived()).isEmpty();
+    }
+  }
+
+  @Test
+  void aSlowReceiverAndASwitchedOffBridgeInHoldMessagesBackInOrder() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
+          null));
+      s.pairAndStart();
+      s.alpha.busy(name -> true);
+      for (int i = 0; i < 50; i++) {
+        out.send(json("{\"n\": " + i + "}"));
+      }
+      ReliabilityTest.sleep(1500);
+      assertThat(s.alpha.arrived()).isEmpty();
+      s.alpha.busy(name -> false);
+      await(() -> s.alpha.arrived().size() == 50, Duration.ofSeconds(40), "the first fifty");
+
+      s.alpha.disable("a-in", true);
+      for (int i = 50; i < 100; i++) {
+        out.send(json("{\"n\": " + i + "}"));
+      }
+      ReliabilityTest.sleep(1500);
+      assertThat(s.alpha.arrived()).hasSize(50);
+      assertThat(out.inboxSize()).isEqualTo(50);
+      s.alpha.disable("a-in", false);
+      await(() -> s.alpha.arrived().size() == 100, Duration.ofSeconds(40), "the second fifty");
+      assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(100));
+      assertThat(out.errors()).isEmpty();
+    }
+  }
+
+  static String sha256(byte[] bytes) throws Exception {
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+  }
+}
