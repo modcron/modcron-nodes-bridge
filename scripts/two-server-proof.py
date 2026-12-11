@@ -253,6 +253,8 @@ def main():
         # The message debug view rebuilds the history from this server's own message log, so the
         # hops a message made on the other server do not show there (core 7ed21270); the engine
         # refuses a message brought in without history, so they did come. Said, not failed.
+        # TODO: once core's Operate shows a brought-in message's earlier hops (filed with
+        # flows-builder, 11 Dec), REQUIRE branch_id here again instead of noting it.
         if branch_id not in history:
             say("NOTE: branch's hops are not in Operate's view of the history (rebuilt from hq's"
                 " own log); the engine took the message, which it refuses without them")
