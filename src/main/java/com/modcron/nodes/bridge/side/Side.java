@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.bridge.side;
+
+import com.modcron.bridge.protocol.Chunk;
+import com.modcron.bridge.protocol.Frame;
+import com.modcron.bridge.protocol.Frame.Hello;
+import com.modcron.bridge.protocol.Frame.Kind;
+import com.modcron.bridge.protocol.FrameCodec;
+import com.modcron.bridge.protocol.pairing.PairingCode;
+import com.modcron.bridge.protocol.session.Connector;
+import com.modcron.bridge.protocol.session.Link;
+import com.modcron.bridge.protocol.session.Session;
+import com.modcron.bridge.protocol.session.SessionClosed;
+import com.modcron.bridge.protocol.session.SessionListener;
+import com.modcron.bridge.protocol.session.Timing;
+import com.modcron.node.Choice;
+import com.modcron.node.NodeError;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * One running pairing, listening or connecting: its connection to the other side, what it sends
+ * for Bridge Out and Bridge Call nodes, what it hands to Bridge In nodes, and its state for Bridge
+ * Status. It is the instance the engine runs for a Bridge pairing service (its link when it
+ * connects, its endpoint when it listens).
+ */
+public final class Side implements AutoCloseable {
+  /** Whether this side listens or connects. */
+  public enum Role {
+    /** Takes connections at {@code /bridge/<path>} on the flows listener. */
+    LISTEN,
+    /** Connects to the other side's address, and again whenever the connection is lost. */
+    CONNECT
+  }
+
+  /**
+   * How a side runs.
+   *
+   * @param role listen or connect
+   * @param address connecting: the other side's address; listening: this side's own, as the
+   *     other side reaches it (it goes into the pairing codes this side makes); may be null
+   * @param pastedCode a pairing code the other side made, or null
+   * @param maxMessageBytes the largest message this side takes
+   * @param windowBytes the most unacknowledged bytes towards this side
+   * @param timing liveness times
+   * @param firstBusyWait the first wait after {@code busy}
+   */
+  public record Settings(Role role, URI address, String pastedCode, long maxMessageBytes,
+      long windowBytes, Timing timing, Duration firstBusyWait) {
+    /**
+     * {@return settings with the protocol's times}
+     *
+     * @param role listen or connect
+     * @param address the address, as above
+     * @param pastedCode a pasted code, or null
+     * @param maxMessageBytes the largest message this side takes
+     * @param windowBytes the window towards this side
+     */
+    public static Settings of(Role role, URI address, String pastedCode, long maxMessageBytes,
+        long windowBytes) {
+      return new Settings(role, address, pastedCode, maxMessageBytes, windowBytes, Timing.PROTOCOL,
+          Duration.ofSeconds(1));
+    }
+  }
+
+  private static final String SOFTWARE = "modcron-nodes-bridge/"
+      + (Side.class.getPackage().getImplementationVersion() == null ? "dev"
+          : Side.class.getPackage().getImplementationVersion());
+
+  private final SideHost host;
+  private final Settings settings;
+  private final Clock clock;
+  private final SecureRandom random = new SecureRandom();
+  private final ScheduledExecutorService scheduler;
+  private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
+  private final Counts counts = new Counts();
+  private final Map<UUID, Outcome> finished = new ConcurrentHashMap<>();
+  private final Set<String> greeted = new HashSet<>();
+  private final PairingKeys keys;
+  private final IdBook seen;
+  private final IdBook firstSent;
+  private final Sending sending;
+  private final Intake intake;
+  private final Hello hello;
+  private final Listener listener = new Listener();
+  private Connector connector;
+  private volatile Session current;
+  private volatile Status status;
+  private volatile Frame.Offers lastOffers;
+  private volatile Frame.Offers ownOffers;
+
+  /**
+   * Starts a side: a connecting side starts connecting; a listening side waits for {@link
+   * #accept}.
+   *
+   * @param host what the engine gives it
+   * @param settings how it runs
+   * @param clock the time
+   * @throws NodeError if its keys or folder cannot be used, in words
+   */
+  public Side(SideHost host, Settings settings, Clock clock) throws NodeError {
+    this.host = host;
+    this.settings = settings;
+    this.clock = clock;
+    this.scheduler = Executors.newScheduledThreadPool(1, Thread.ofPlatform().daemon()
+        .name("bridge-" + host.pairingName()).factory());
+    this.keys = new PairingKeys(host.secrets(), settings.pastedCode(), clock, random);
+    Path data = host.data();
+    this.seen = IdBook.open(data.resolve("taken.ids"), Duration.ofHours(24), clock);
+    this.firstSent = IdBook.open(data.resolve("sent.ids"), Duration.ofDays(2), clock);
+    this.lastOffers = readOffers(data.resolve("offers.json"));
+    this.sending = new Sending(clock, scheduler, firstSent, this::finished,
+        settings.firstBusyWait());
+    this.intake = new Intake(host, seen, sending, counts, workers, settings.maxMessageBytes());
+    this.hello = new Hello(Session.PROTOCOL_VERSION, Kind.SERVER, host.serverId(),
+        host.serverName(), SOFTWARE, settings.maxMessageBytes(), settings.windowBytes(), null);
+    this.status = new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(),
+        null);
+    var _ = scheduler.scheduleWithFixedDelay(this::showStatus, 30, 30, TimeUnit.SECONDS);
+    if (settings.role() == Role.CONNECT) {
+      URI address = settings.address() != null ? settings.address()
+          : keys.pasted() != null ? keys.pasted().address() : null;
+      if (address == null) {
+        throw new NodeError("Connecting needs the other side's address: give one, or paste a"
+            + " pairing code that has one");
+      }
+      connector = new Connector(address, this::connecting, scheduler, new Random());
+      connector.start();
+    }
+    showStatus();
+    offerAgainToSenders();
+  }
+
+  /** Has every Bridge Out and Bridge Call node offered its handed-back messages again. */
+  private void offerAgainToSenders() {
+    for (String sender : host.senders()) {
+      host.offerAgain(sender);
+    }
+  }
+
+  private Session connecting(Link link) {
+    return Session.connecting(link, keys, listener, hello, settings.timing(), scheduler, random);
+  }
+
+  /**
+   * A listening side's new connection: starts its session. Whatever hosts the WebSocket hands
+   * each binary message to {@link Session#received} and the closing to {@link
+   * Session#linkClosed}.
+   *
+   * @param link the connection just accepted
+   * @return its session
+   */
+  public Session accept(Link link) {
+    return Session.listening(link, keys, listener, hello, settings.timing(), scheduler, random);
+  }
+
+  /** {@return how this side runs} */
+  public Settings settings() {
+    return settings;
+  }
+
+  /** {@return this server's id} */
+  public String serverId() {
+    return host.serverId();
+  }
+
+  /** {@return this server's name} */
+  public String serverName() {
+    return host.serverName();
+  }
+
+  /** {@return the pairing's name} */
+  public String pairingName() {
+    return host.pairingName();
+  }
+
+  // ---- for Bridge Out and Bridge Call ----
+
+  /**
+   * Takes a message to send. It is sent once the other side is up and offers its name, and kept
+   * until acknowledged; the node keeps it in its inbox and asks {@link #outcome} when nudged.
+   * Giving a message it holds already changes nothing.
+   *
+   * @param out the message
+   * @return null when taken to send; an outcome when it cannot be sent at all
+   */
+  public Outcome send(Outgoing out) {
+    Outcome known = finished.get(out.id());
+    if (known != null) {
+      return null;
+    }
+    if (sending.holds(out.id())) {
+      return null;
+    }
+    if (out.isCall() && !out.deadline().isAfter(clock.instant())) {
+      return new Outcome.Failed("no answer within the time limit: not sent, withdrawn");
+    }
+    long size = out.bytes();
+    long most = Math.min(sending.otherMaxMessageBytes(), settings.maxMessageBytes());
+    if (size > most) {
+      return new Outcome.Failed("too large: " + size + " bytes; " + otherName()
+          + " takes at most " + most);
+    }
+    Frame.Offers offers = isUp() ? lastOffers : null;
+    if (offers != null && !offers.takes(out.to())) {
+      return new Outcome.Failed(sending.nothingTakes(out.to()));
+    }
+    sending.submit(out);
+    return null;
+  }
+
+  /**
+   * {@return what became of a message, once: null while it waits}
+   *
+   * @param id its id
+   */
+  public Outcome outcome(UUID id) {
+    return finished.remove(id);
+  }
+
+  /**
+   * {@return whether a message is held to send, waiting or on its way}
+   *
+   * @param id its id
+   */
+  public boolean holds(UUID id) {
+    return sending.holds(id);
+  }
+
+  /** A message was dropped because the other side was offline. */
+  public void dropped() {
+    counts.dropped.incrementAndGet();
+  }
+
+  /** A message left by an error output without being sent. */
+  public void failedHere() {
+    counts.failed.incrementAndGet();
+  }
+
+  private void finished(Outgoing out, Outcome outcome) {
+    if (outcome instanceof Outcome.Failed) {
+      counts.failed.incrementAndGet();
+    } else {
+      counts.sent.incrementAndGet();
+    }
+    finished.put(out.id(), outcome);
+    host.offerAgain(out.memberId());
+  }
+
+  // ---- state ----
+
+  /** {@return whether connected, both hellos passed} */
+  public boolean isUp() {
+    Session session = current;
+    return session != null && session.isOpen();
+  }
+
+  /** {@return the state now} */
+  public Status status() {
+    return status;
+  }
+
+  /** {@return the counts, with how many wait} */
+  public Map<String, Long> counts() {
+    return counts.asMap(sending.waiting());
+  }
+
+  /** {@return what the other side last said it takes and sends, or null if it never said} */
+  public Frame.Offers lastOffers() {
+    return lastOffers;
+  }
+
+  /**
+   * The live choices of a node field whose choices come from the pairing ({@code optionsFrom =
+   * "service"}): for {@code to}, the names the other side takes; for {@code name}, the names it
+   * sends (an app's events). While the other side is offline, the last it said.
+   *
+   * @param field the field
+   * @return the choices, with their descriptions
+   */
+  public List<Choice> choices(String field) {
+    Frame.Offers offers = lastOffers;
+    if (offers == null) {
+      return List.of();
+    }
+    return switch (field) {
+      case "to" -> offers.takes().stream()
+          .map(t -> new Choice(t.name(), t.name(), describe(t.description(), t.answers())))
+          .toList();
+      case "name" -> offers.sends().stream()
+          .map(s -> new Choice(s.name(), s.name(), describe(s.description(), false)))
+          .toList();
+      default -> List.of();
+    };
+  }
+
+  private static String describe(String description, boolean answers) {
+    String words = description == null ? "" : description;
+    return answers ? (words.isEmpty() ? "answers" : words + " (answers)") : words;
+  }
+
+  /** {@return the other side's name, as far as known} */
+  public String otherName() {
+    Status.OtherSide other = status.otherSide();
+    return other != null ? other.name() : "the other side";
+  }
+
+  /**
+   * The members changed: offers are sent again, and a new Bridge Status hears the state now.
+   */
+  public void membersChanged() {
+    sendOffers(current);
+    Status now = status;
+    List<String> watchers = host.watchers();
+    synchronized (greeted) {
+      greeted.retainAll(watchers);
+      for (String watcher : watchers) {
+        if (greeted.add(watcher)) {
+          host.emitStatus(watcher, now);
+        }
+      }
+    }
+  }
+
+  private void changed(Status next) {
+    status = next;
+    for (String watcher : host.watchers()) {
+      synchronized (greeted) {
+        greeted.add(watcher);
+      }
+      host.emitStatus(watcher, next);
+    }
+    showStatus();
+  }
+
+  private void showStatus() {
+    Status now = status;
+    int waiting = sending.waiting();
+    String text = switch (now.state()) {
+      case UP -> "Up: " + now.otherSide().name() + (waiting > 0 ? ", " + waiting + " waiting" : "");
+      case STARTING -> settings.role() == Role.LISTEN && !keys.isPaired()
+          ? "Waiting for the other side to pair" : "Starting";
+      case DOWN -> (now.otherSide() == null ? "The other side" : now.otherSide().name())
+          + " offline for " + ago(now.since()) + ", " + waiting + " waiting"
+          + (now.reason() == null ? "" : ": " + now.reason());
+    };
+    host.statusText(text.length() > 120 ? text.substring(0, 119) + "…" : text);
+  }
+
+  private String ago(Instant since) {
+    long seconds = Math.max(0, Duration.between(since, clock.instant()).toSeconds());
+    if (seconds < 60) {
+      return seconds + " s";
+    }
+    if (seconds < 3600) {
+      return seconds / 60 + " min";
+    }
+    return seconds / 3600 + " h " + seconds % 3600 / 60 + " min";
+  }
+
+  // ---- pairing ----
+
+  /**
+   * Makes a pairing code, held open 10 minutes; the earlier pairing ends and its connection
+   * closes.
+   *
+   * @return the code
+   * @throws NodeError if the keys cannot be kept
+   */
+  public PairingCode makeCode() throws NodeError {
+    URI address = settings.role() == Role.LISTEN ? settings.address() : null;
+    PairingCode code = keys.make(address, host.serverName());
+    Session session = current;
+    if (session != null) {
+      session.close("this side made a new pairing code: pair again");
+    }
+    return code;
+  }
+
+  /**
+   * Ends the pairing: drops the keys and the connection.
+   *
+   * @throws NodeError if the keys cannot be dropped
+   */
+  public void unpair() throws NodeError {
+    keys.unpair();
+    Session session = current;
+    if (session != null) {
+      session.close("the other side unpaired: pair again");
+    }
+  }
+
+  /**
+   * Drops the connection at once, as a network failure would; a connecting side connects again
+   * after its backoff.
+   */
+  public void cut() {
+    if (connector != null) {
+      connector.cut();
+      return;
+    }
+    Session session = current;
+    if (session != null) {
+      session.close("the connection was cut");
+    }
+  }
+
+  /** {@return whether the other side's key is pinned} */
+  public boolean isPaired() {
+    return keys.isPaired();
+  }
+
+  // ---- the connection ----
+
+  private void sendOffers(Session session) {
+    List<Frame.Take> takes = host.takers().stream()
+        .map(t -> new Frame.Take(t.name(), t.description(), true, t.example()))
+        .distinct().toList();
+    Frame.Offers offers = new Frame.Offers(takes, List.of());
+    ownOffers = offers;
+    if (session != null && session.isOpen()) {
+      try {
+        session.send(offers);
+      } catch (SessionClosed e) {
+        // sent again on the next connection
+      }
+    }
+  }
+
+  private final class Listener implements SessionListener {
+    @Override
+    public void opened(Session session, Hello other) {
+      Session older = current;
+      current = session;
+      if (older != null && older != session) {
+        older.close("replaced by a newer connection");
+      }
+      if (connector != null) {
+        connector.opened();
+      }
+      sending.attach(session);
+      sendOffers(session);
+      changed(new Status(host.pairingName(), Status.State.UP,
+          new Status.OtherSide(other.kind().wire(), other.name(), other.id()), clock.instant(),
+          null));
+      offerAgainToSenders();
+    }
+
+    @Override
+    public void frame(Session session, Frame frame) {
+      switch (frame) {
+        case Frame.Offers offers -> {
+          lastOffers = offers;
+          writeOffers(offers);
+          sending.offers(offers);
+        }
+        case Frame.Ack ack -> sending.ack(session, ack);
+        case Frame.Msg m -> intake.frame(session, m);
+        case Frame.Answer a -> intake.frame(session, a);
+        case Frame.Withdraw w -> intake.frame(session, w);
+        default -> {
+          // hello, bye, ping and pong are the session's
+        }
+      }
+    }
+
+    @Override
+    public void chunk(Session session, Chunk chunk) {
+      intake.chunk(session, chunk);
+    }
+
+    @Override
+    public void closed(Session session, String reason) {
+      intake.closed(session);
+      sending.detach(session);
+      if (current == session) {
+        current = null;
+      } else if (current != null) {
+        return; // an older or failed connection beside one that is up
+      }
+      Status before = status;
+      Status.OtherSide other = session.otherHello() != null
+          ? new Status.OtherSide(session.otherHello().kind().wire(), session.otherHello().name(),
+              session.otherHello().id())
+          : before.otherSide();
+      if (before.state() == Status.State.UP || before.reason() == null
+          || !before.reason().equals(reason)) {
+        changed(new Status(host.pairingName(), Status.State.DOWN, other,
+            before.state() == Status.State.DOWN ? before.since() : clock.instant(), reason));
+      }
+    }
+  }
+
+  // ---- the other side's offers, kept for when it is offline ----
+
+  private Frame.Offers readOffers(Path file) {
+    try {
+      return Files.exists(file) ? FrameCodec.mapper().readValue(file.toFile(), Frame.Offers.class)
+          : null;
+    } catch (RuntimeException e) {
+      host.log().warn("The other side's last offers could not be read: " + e.getMessage());
+      return null;
+    }
+  }
+
+  private void writeOffers(Frame.Offers offers) {
+    Path file = host.data().resolve("offers.json");
+    Path next = host.data().resolve("offers.json.new");
+    try {
+      Files.write(next, FrameCodec.mapper().writeValueAsBytes(offers));
+      Files.move(next, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    } catch (IOException | RuntimeException e) {
+      host.log().warn("The other side's offers could not be kept: " + e.getMessage());
+    }
+  }
+
+  /** {@return what this side last offered} */
+  Frame.Offers ownOffers() {
+    return ownOffers;
+  }
+
+  @Override
+  public void close() {
+    if (connector != null) {
+      connector.close();
+    }
+    Session session = current;
+    if (session != null) {
+      session.close("this side is stopping");
+    }
+    sending.close();
+    workers.shutdown();
+    try {
+      workers.awaitTermination(5, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    scheduler.shutdownNow();
+    seen.close();
+    firstSent.close();
+  }
+}

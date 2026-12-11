@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.bridge.side;
+
+import com.modcron.bridge.protocol.Frame.Result;
+
+/** A Bridge In did not take a message: why, as the acknowledgement says it. */
+public final class NotTaken extends Exception {
+  private static final long serialVersionUID = 1L;
+
+  /** The acknowledgement's result. */
+  private final Result result;
+
+  /**
+   * Makes one.
+   *
+   * @param result busy (try again) or refused
+   * @param words why
+   */
+  public NotTaken(Result result, String words) {
+    super(words, null, false, false);
+    this.result = result;
+  }
+
+  /** {@return the acknowledgement's result} */
+  public Result result() {
+    return result;
+  }
+}

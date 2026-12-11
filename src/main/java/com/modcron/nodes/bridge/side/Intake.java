@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.bridge.side;
+
+import com.modcron.bridge.protocol.Chunk;
+import com.modcron.bridge.protocol.Frame;
+import com.modcron.bridge.protocol.Frame.Ack;
+import com.modcron.bridge.protocol.Frame.AttachmentInfo;
+import com.modcron.bridge.protocol.Frame.Result;
+import com.modcron.bridge.protocol.FrameCodec;
+import com.modcron.bridge.protocol.ProtocolViolation;
+import com.modcron.bridge.protocol.session.Session;
+import com.modcron.bridge.protocol.session.SessionClosed;
+import java.nio.ByteBuffer;
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * The receiving half of a pairing: a message to one of this side's names is handed to its Bridge
+ * In, one at a time per name and in order, and acknowledged once it is in the flow. The ids taken
+ * are kept 24 hours, so a message that comes again is acknowledged without being handed on again.
+ * Answers to this side's calls go to {@link Sending}.
+ */
+final class Intake {
+  private final SideHost host;
+  private final IdBook seen;
+  private final Sending sending;
+  private final Counts counts;
+  private final ExecutorService workers;
+  private final long maxMessageBytes;
+  private final Map<String, Worker> byName = new HashMap<>();
+  private final Map<Session, Inflow> inflows = new ConcurrentHashMap<>();
+
+  /** What arrives on one session: attachments being received, names held, calls withdrawn. */
+  private static final class Inflow {
+    final Map<UUID, Assembly> assemblies = new HashMap<>();
+    final Set<UUID> skipping = ConcurrentHashMap.newKeySet();
+    final Map<String, UUID> heldAt = new ConcurrentHashMap<>();
+    final Set<UUID> withdrawn = ConcurrentHashMap.newKeySet();
+  }
+
+  private static final class Assembly {
+    final Frame frame;
+    final List<AttachmentInfo> infos;
+    final long arrivalNanos;
+    final List<Attached> done = new ArrayList<>();
+    ByteBuffer current;
+
+    Assembly(Frame frame, List<AttachmentInfo> infos, long arrivalNanos) {
+      this.frame = frame;
+      this.infos = infos;
+      this.arrivalNanos = arrivalNanos;
+    }
+  }
+
+  private record Work(Session session, Frame.Msg msg, long arrivalNanos, List<Attached> files) {}
+
+  private final class Worker implements Runnable {
+    final ArrayDeque<Work> queue = new ArrayDeque<>();
+    boolean running;
+
+    @Override
+    public void run() {
+      while (true) {
+        Work work;
+        synchronized (Intake.this) {
+          work = queue.poll();
+          if (work == null) {
+            running = false;
+            return;
+          }
+        }
+        try {
+          handle(work);
+        } catch (RuntimeException e) {
+          host.log().error("Handing on message " + work.msg().id() + " failed", e);
+          work.session().close("this side failed handing a message on: " + e.getMessage());
+        }
+      }
+    }
+  }
+
+  Intake(SideHost host, IdBook seen, Sending sending, Counts counts, ExecutorService workers,
+      long maxMessageBytes) {
+    this.host = host;
+    this.seen = seen;
+    this.sending = sending;
+    this.counts = counts;
+    this.workers = workers;
+    this.maxMessageBytes = maxMessageBytes;
+  }
+
+  /**
+   * A {@code msg}, {@code answer} or {@code withdraw} arrived.
+   *
+   * @param session the session it came on
+   * @param frame the frame
+   */
+  void frame(Session session, Frame frame) {
+    Inflow inflow = inflows.computeIfAbsent(session, s -> new Inflow());
+    switch (frame) {
+      case Frame.Msg msg -> arrived(session, inflow, msg, msg.attachments(), msg.id());
+      case Frame.Answer answer -> arrived(session, inflow, answer, answer.attachments(), answer.id());
+      case Frame.Withdraw withdraw -> withdraw(session, inflow, withdraw.id());
+      default -> throw new IllegalArgumentException("not the intake's frame: " + frame);
+    }
+  }
+
+  /**
+   * An attachment chunk arrived.
+   *
+   * @param session the session it came on
+   * @param chunk the chunk
+   */
+  void chunk(Session session, Chunk chunk) {
+    Inflow inflow = inflows.computeIfAbsent(session, s -> new Inflow());
+    if (inflow.skipping.contains(chunk.messageId())) {
+      return;
+    }
+    Assembly assembly = inflow.assemblies.get(chunk.messageId());
+    if (assembly == null || chunk.attachment() != assembly.done.size()
+        || chunk.offset() != (assembly.current == null ? 0 : assembly.current.position())) {
+      throw new ProtocolViolation("a chunk out of order for " + chunk.messageId());
+    }
+    AttachmentInfo info = assembly.infos.get(assembly.done.size());
+    if (assembly.current == null) {
+      assembly.current = ByteBuffer.allocate(Math.toIntExact(info.size()));
+    }
+    ByteBuffer data = chunk.data();
+    if (data.remaining() > assembly.current.remaining()) {
+      throw new ProtocolViolation("an attachment longer than its size");
+    }
+    assembly.current.put(data);
+    if (!assembly.current.hasRemaining()) {
+      ByteBuffer whole = assembly.current.flip();
+      assembly.current = null;
+      if (!Attached.sha256(whole.duplicate()).equals(info.sha256())) {
+        inflow.assemblies.remove(chunk.messageId());
+        send(session, new Ack(chunk.messageId(), Result.REFUSED,
+            "the attachment " + info.name() + " does not match its sha256"));
+        return;
+      }
+      assembly.done.add(new Attached(info.name(), info.contentType(), whole));
+      skipEmpty(assembly);
+      if (assembly.done.size() == assembly.infos.size()) {
+        inflow.assemblies.remove(chunk.messageId());
+        complete(session, inflow, assembly.frame, assembly.arrivalNanos, assembly.done);
+      }
+    }
+  }
+
+  /**
+   * A session closed: what it brought and was not handed on yet is dropped, untaken.
+   *
+   * @param session the session
+   */
+  void closed(Session session) {
+    inflows.remove(session);
+    synchronized (this) {
+      for (Worker worker : byName.values()) {
+        worker.queue.removeIf(w -> w.session() == session);
+      }
+    }
+  }
+
+  private void arrived(Session session, Inflow inflow, Frame frame, List<AttachmentInfo> infos,
+      UUID id) {
+    long arrival = System.nanoTime();
+    long size = FrameCodec.encode(frame).jsonBytes();
+    for (AttachmentInfo info : infos) {
+      size += info.size();
+    }
+    if (size > maxMessageBytes) {
+      inflow.skipping.add(id);
+      send(session, new Ack(id, Result.TOO_LARGE, "too large: " + size
+          + " bytes; this side takes at most " + maxMessageBytes));
+      return;
+    }
+    Assembly assembly = new Assembly(frame, infos, arrival);
+    skipEmpty(assembly);
+    if (assembly.done.size() == infos.size()) {
+      complete(session, inflow, frame, arrival, assembly.done);
+    } else {
+      inflow.assemblies.put(id, assembly);
+    }
+  }
+
+  private static void skipEmpty(Assembly assembly) {
+    while (assembly.done.size() < assembly.infos.size()
+        && assembly.infos.get(assembly.done.size()).size() == 0) {
+      AttachmentInfo info = assembly.infos.get(assembly.done.size());
+      assembly.done.add(new Attached(info.name(), info.contentType(), ByteBuffer.allocate(0)));
+    }
+  }
+
+  private void complete(Session session, Inflow inflow, Frame frame, long arrival,
+      List<Attached> files) {
+    if (frame instanceof Frame.Answer answer) {
+      sending.answer(answer, files);
+      send(session, new Ack(answer.id(), Result.TAKEN, null));
+      return;
+    }
+    Frame.Msg msg = (Frame.Msg) frame;
+    IdBook.Entry before = seen.get(msg.id());
+    if (before != null) {
+      repeat(session, msg.id(), before);
+      return;
+    }
+    UUID heldAt = inflow.heldAt.get(msg.to());
+    if (heldAt != null) {
+      if (!heldAt.equals(msg.id())) {
+        send(session, new Ack(msg.id(), Result.BUSY, "held: an earlier message to '" + msg.to()
+            + "' waits"));
+        return;
+      }
+      inflow.heldAt.remove(msg.to());
+    }
+    if (taker(msg.to()).isEmpty()) {
+      inflow.heldAt.put(msg.to(), msg.id());
+      send(session, new Ack(msg.id(), Result.UNKNOWN_NAME, "nothing here takes '" + msg.to()
+          + "'"));
+      return;
+    }
+    synchronized (this) {
+      Worker worker = byName.computeIfAbsent(msg.to(), n -> new Worker());
+      worker.queue.add(new Work(session, msg, arrival, files));
+      if (!worker.running) {
+        worker.running = true;
+        workers.execute(worker);
+      }
+    }
+  }
+
+  private Optional<Taker> taker(String name) {
+    return host.takers().stream().filter(t -> t.name().equals(name)).findFirst();
+  }
+
+  private void withdraw(Session session, Inflow inflow, UUID id) {
+    if (seen.get(id) != null) {
+      send(session, new Ack(id, Result.TAKEN, null));
+      return;
+    }
+    synchronized (this) {
+      for (Worker worker : byName.values()) {
+        if (worker.queue.removeIf(w -> w.session() == session && w.msg().id().equals(id))) {
+          send(session, new Ack(id, Result.EXPIRED, "withdrawn by the caller"));
+          return;
+        }
+      }
+    }
+    // not complete yet, or being handed on right now: its acknowledgement follows
+    inflow.withdrawn.add(id);
+  }
+
+  private void handle(Work work) {
+    Session session = work.session();
+    Frame.Msg msg = work.msg();
+    if (session.isClosed()) {
+      return;
+    }
+    IdBook.Entry before = seen.get(msg.id());
+    if (before != null) {
+      repeat(session, msg.id(), before);
+      return;
+    }
+    Inflow inflow = inflows.get(session);
+    Duration left = null;
+    if (msg.call()) {
+      if (inflow != null && inflow.withdrawn.remove(msg.id())) {
+        send(session, new Ack(msg.id(), Result.EXPIRED, "withdrawn by the caller"));
+        return;
+      }
+      long timeoutMs = msg.timeoutMs() == null ? 0 : msg.timeoutMs();
+      left = Duration.ofMillis(timeoutMs).minusNanos(System.nanoTime() - work.arrivalNanos());
+      if (left.isNegative() || left.isZero()) {
+        send(session, new Ack(msg.id(), Result.EXPIRED,
+            "its time ran out before its turn came"));
+        return;
+      }
+    }
+    Optional<Taker> taker = taker(msg.to());
+    if (taker.isEmpty()) {
+      hold(session, msg, Result.UNKNOWN_NAME, "nothing here takes '" + msg.to() + "'");
+      return;
+    }
+    if (!taker.get().enabled()) {
+      hold(session, msg, Result.BUSY, "'" + msg.to() + "' is switched off here for now");
+      return;
+    }
+    Arrival arrival = new Arrival(msg.id(), msg.to(), msg.payload(), msg.tags(), msg.priority(),
+        msg.traceId(), msg.history(), work.files());
+    try {
+      host.hand(taker.get(), arrival, left, msg.call() ? answering(msg.id()) : null);
+    } catch (NotTaken e) {
+      if (e.result() == Result.BUSY) {
+        hold(session, msg, Result.BUSY, e.getMessage());
+      } else {
+        seen.put(msg.id(), "refused " + e.getMessage());
+        send(session, new Ack(msg.id(), Result.REFUSED, e.getMessage()));
+      }
+      return;
+    }
+    seen.put(msg.id(), "taken");
+    counts.taken.incrementAndGet();
+    send(session, new Ack(msg.id(), Result.TAKEN, null));
+  }
+
+  /** Answers busy (or unknown-name) and holds the name until this message comes again. */
+  private void hold(Session session, Frame.Msg msg, Result result, String words) {
+    Inflow inflow = inflows.get(session);
+    if (inflow != null) {
+      inflow.heldAt.put(msg.to(), msg.id());
+    }
+    synchronized (this) {
+      Worker worker = byName.get(msg.to());
+      if (worker != null) {
+        for (Work later : worker.queue) {
+          if (later.session() == session) {
+            send(session, new Ack(later.msg().id(), Result.BUSY, "held: an earlier message to '"
+                + msg.to() + "' waits"));
+          }
+        }
+        worker.queue.removeIf(w -> w.session() == session);
+      }
+    }
+    send(session, new Ack(msg.id(), result, words));
+  }
+
+  private Answering answering(UUID callId) {
+    return new Answering() {
+      private boolean done;
+
+      @Override
+      public void answer(JsonNode payload, Map<String, String> tags, List<Attached> attachments) {
+        if (once()) {
+          sending.submitAnswer(new Frame.Answer(UUID.randomUUID(), callId, payload, tags,
+              attachments.stream().map(Attached::info).toList(), null), attachments);
+        }
+      }
+
+      @Override
+      public void error(String words) {
+        if (once()) {
+          sending.submitAnswer(new Frame.Answer(UUID.randomUUID(), callId, null, null, null,
+              words), List.of());
+        }
+      }
+
+      private synchronized boolean once() {
+        boolean first = !done;
+        done = true;
+        return first;
+      }
+    };
+  }
+
+  private void repeat(Session session, UUID id, IdBook.Entry before) {
+    counts.repeats.incrementAndGet();
+    if (before.word().startsWith("refused ")) {
+      send(session, new Ack(id, Result.REFUSED, before.word().substring("refused ".length())));
+    } else {
+      send(session, new Ack(id, Result.REPEAT, null));
+    }
+  }
+
+  private void send(Session session, Ack ack) {
+    try {
+      session.send(ack);
+    } catch (SessionClosed e) {
+      // the other side sends it again on its next connection
+    }
+  }
+}
