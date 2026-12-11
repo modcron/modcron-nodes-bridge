@@ -497,6 +497,8 @@ public final class Side implements AutoCloseable {
       Session older = current;
       current = session;
       if (older != null && older != session) {
+        host.log().info("A newer connection from " + other.name() + " replaced the one before;"
+            + " what was in flight goes again on it");
         older.close("replaced by a newer connection");
       }
       if (connector != null) {
