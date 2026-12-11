@@ -53,6 +53,9 @@ final class EngineSideHost implements SideHost {
     OwnSecrets ownSecrets() throws NodeError;
 
     Path pluginData() throws NodeError;
+
+    /** {@return the engine's dialler, or the JDK's for a listening side, which dials nothing} */
+    com.modcron.bridge.protocol.session.Dialler dialler();
   }
 
   /**
@@ -62,6 +65,11 @@ final class EngineSideHost implements SideHost {
    */
   static View of(com.modcron.node.EndpointHost<BridgePairing> host) {
     return new View() {
+      @Override
+      public com.modcron.bridge.protocol.session.Dialler dialler() {
+        return com.modcron.bridge.protocol.session.Dialler.jdk();
+      }
+
       @Override
       public String serverId() {
         return host.serverId();
@@ -121,6 +129,11 @@ final class EngineSideHost implements SideHost {
    */
   static View of(com.modcron.node.LinkHost<BridgePairing> host) {
     return new View() {
+      @Override
+      public com.modcron.bridge.protocol.session.Dialler dialler() {
+        return new EngineDialler(host.webSocket());
+      }
+
       @Override
       public String serverId() {
         return host.serverId();
@@ -335,6 +348,11 @@ final class EngineSideHost implements SideHost {
   @Override
   public NodeMemory memory() {
     return view.memory();
+  }
+
+  @Override
+  public com.modcron.bridge.protocol.session.Dialler dialler() {
+    return view.dialler();
   }
 
   @Override

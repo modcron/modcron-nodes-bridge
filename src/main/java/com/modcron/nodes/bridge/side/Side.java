@@ -167,8 +167,9 @@ public final class Side implements AutoCloseable {
   public void start() {
     if (settings.role() == Role.CONNECT) {
       connector = new Connector(address(), this::connecting, scheduler, new Random(),
-          settings.firstBackoff(), Connector.MAX_BACKOFF.compareTo(settings.firstBackoff()) > 0
-              ? Connector.MAX_BACKOFF : settings.firstBackoff());
+          host.dialler(), settings.firstBackoff(),
+          Connector.MAX_BACKOFF.compareTo(settings.firstBackoff()) > 0
+              ? Connector.MAX_BACKOFF : settings.firstBackoff(), Connector.OPEN_TIMEOUT);
       connector.start();
     }
     showStatus();

@@ -78,6 +78,14 @@ public interface SideHost {
    */
   NodeMemory memory();
 
+  /**
+   * {@return how a connecting side opens its connections: the JDK's own client unless the engine
+   *     gives one that counts and closes them}
+   */
+  default com.modcron.bridge.protocol.session.Dialler dialler() {
+    return com.modcron.bridge.protocol.session.Dialler.jdk();
+  }
+
   /** {@return the pairing's log} */
   Logger log();
 }
