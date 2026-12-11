@@ -41,7 +41,7 @@ class OfflineTest {
       }
       await(() -> waiting.inboxSize() == 10 && dropping.inboxSize() == 0
           && failing.errors().size() == 3, Duration.ofSeconds(5), "each choice applied");
-      assertThat(failing.errors()).allMatch(e -> e.what().equals("alpha is offline"));
+      assertThat(failing.errors()).allMatch(e -> e.what().equals("Bridge pairing 'to-alpha': the other side (alpha) is offline"));
       assertThat(TwoServers.side(s.beta, "to-alpha").counts()).containsEntry("dropped", 5L)
           .containsEntry("waiting", 10L).containsEntry("failed", 3L);
       await(() -> String.valueOf(s.beta.nodeLine("wait")).matches("alpha offline for .*, 10 waiting.*"),
@@ -76,7 +76,7 @@ class OfflineTest {
       short_.send(json("{\"n\": 3}"));
       await(() -> byDefault.errors().size() == 1 && short_.errors().size() == 1,
           Duration.ofSeconds(5), "the default's error and the short wait's time-out");
-      assertThat(byDefault.errors().getFirst().what()).isEqualTo("alpha is offline");
+      assertThat(byDefault.errors().getFirst().what()).isEqualTo("Bridge pairing 'to-alpha': the other side (alpha) is offline");
       assertThat(short_.errors().getFirst().what())
           .isEqualTo("no answer within 500 ms: not sent (alpha offline), withdrawn");
 
