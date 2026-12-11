@@ -54,6 +54,7 @@ final class Sending implements AutoCloseable {
   private int nextLane;
   private Session session;
   private String otherName = "the other side";
+  private boolean otherIsServer;
   private Frame.Offers offers;
   private long window;
   private long otherMaxMessageBytes = Long.MAX_VALUE;
@@ -206,6 +207,7 @@ final class Sending implements AutoCloseable {
       }
       session = newSession;
       otherName = newSession.otherHello().name();
+      otherIsServer = newSession.otherHello().kind() == Frame.Kind.SERVER;
       offers = null;
       window = newSession.windowBytes();
       otherMaxMessageBytes = newSession.otherHello().maxMessageBytes();
@@ -369,8 +371,7 @@ final class Sending implements AutoCloseable {
       return end(item, item.out == null ? null : new Outcome.Taken());
     }
     if (item.withdrawing) {
-      return end(item, new Outcome.Failed("taken by " + otherName + ", but no answer within "
-          + limit(item)));
+      return end(item, new Outcome.Failed(takenNoAnswer(item)));
     }
     item.taken = true;
     return null;
@@ -430,8 +431,7 @@ final class Sending implements AutoCloseable {
         return;
       }
       if (item.taken) {
-        after = end(item, new Outcome.Failed("taken by " + otherName + ", but no answer within "
-            + limit(item)));
+        after = end(item, new Outcome.Failed(takenNoAnswer(item)));
       } else if (!item.inFlight) {
         after = end(item, new Outcome.Failed("no answer within " + limit(item) + ": not sent ("
             + (session == null ? otherName + " offline" : "waiting its turn") + "), withdrawn"));
@@ -465,6 +465,12 @@ final class Sending implements AutoCloseable {
     if (after != null) {
       after.run();
     }
+  }
+
+  /** The words for a call taken but not answered in time; a server's Bridge In may be unwired. */
+  private String takenNoAnswer(Item item) {
+    return "taken by " + otherName + ", but no answer within " + limit(item)
+        + (otherIsServer ? " (is Bridge In's reply connected?)" : "");
   }
 
   private static String limit(Item item) {

@@ -138,7 +138,8 @@ class CutsTest {
     for (StandInNode.Out error : caller.errors()) {
       int n = error.message().payload().get("n").asInt();
       assertThat(error.what()).as("in words").matches(
-          "no answer within 4 s: .*|taken by .*, but no answer within 4 s");
+          "no answer within 4 s: .*|taken by .*, but no answer within 4 s \\(is Bridge In's reply"
+              + " connected\\?\\)");
       assertThat(failed.add(n) && !answered.contains(n)).as("one outcome: " + n).isTrue();
     }
     assertThat(answered.size() + failed.size()).isEqualTo(calls);

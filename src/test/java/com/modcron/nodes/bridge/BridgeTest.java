@@ -70,6 +70,20 @@ class BridgeTest {
   }
 
   @Test
+  void aCallToABridgeInThatNeverAnswersSaysToCheckItsReplyConnector() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "silent", null, null), (m, r) -> {});
+      StandInNode<?> call = s.beta.call("b-call",
+          new BridgeCall.Config("to-alpha", "silent", null, null, Duration.ofSeconds(1)));
+      s.pairAndStart();
+      call.send(json("{}"));
+      await(() -> call.errors().size() == 1, Duration.ofSeconds(10), "the error");
+      assertThat(call.errors().getFirst().what()).isEqualTo(
+          "taken by alpha, but no answer within 1 s (is Bridge In's reply connected?)");
+    }
+  }
+
+  @Test
   void aNameTheOtherSideDoesNotTakeIsAnErrorInWords() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
       s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
