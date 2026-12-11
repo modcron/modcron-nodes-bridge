@@ -468,6 +468,18 @@ public final class StandInServer implements AutoCloseable {
     running.get(pairing).side().membersChanged();
   }
 
+  private volatile boolean refuseNudges;
+
+  /**
+   * Makes every nudge ({@code offerAgain}) do nothing while set, as the engine's does while a
+   * node's nudged message still waits (it returns false).
+   *
+   * @param refuse whether nudges do nothing
+   */
+  public void refuseNudges(boolean refuse) {
+    refuseNudges = refuse;
+  }
+
   /** Stops the nodes, the pairings and the listener; everything kept stays on disk. */
   public void stop() {
     for (StandInNode<?> node : senders.values()) {
@@ -774,7 +786,7 @@ public final class StandInServer implements AutoCloseable {
     @Override
     public void offerAgain(String memberId) {
       StandInNode<?> node = senders.get(memberId);
-      if (node != null) {
+      if (node != null && !refuseNudges) {
         node.offerAgain();
       }
     }

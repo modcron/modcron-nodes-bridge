@@ -50,7 +50,7 @@ The pairing's logic is free of the engine and reaches it through one port, `Side
 
 ## What has been proven, and what not yet
 
-**On a stand-in engine** (`mvn verify`, 34 tests, `src/test/.../standin`): two servers bridged over real WebSockets
+**On a stand-in engine** (`mvn verify`, 35 tests, `src/test/.../standin`): two servers bridged over real WebSockets
 through a proxy cutting at random, each restarted mid-run, 25,000 messages (100,000 with `-Dbridge.messages`): none
 lost, none twice, in order per name; half-open cuts; a full disk on either side (receiving: nothing taken, busy in words, then every message once; sending: goes on, says so); a stop while handing a message on (handed on again, marked, never lost); damaged and cut-off frames and a slow writer (each ending the link in words or holding it back, none lost, none twice); offline under Wait, Drop and Error; the sending server restarted with messages waiting and its pairing starting after its nodes; calls both ways; a 16 MiB
 attachment; a message too large refused in words; a slow receiver and a switched-off Bridge In; a newer protocol

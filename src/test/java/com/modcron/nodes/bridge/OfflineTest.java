@@ -112,4 +112,27 @@ class OfflineTest {
       await(() -> s.beta.node("wait").inboxSize() == 0, Duration.ofSeconds(5), "acknowledged");
     }
   }
+
+  @Test
+  void outcomesWhoseNudgeWasRefusedAreTakenByTheNextTick() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders",
+          "wait", null));
+      s.pairAndStart();
+      // every nudge refused, as offerAgain returns false while a nudged message still waits
+      s.beta.refuseNudges(true);
+      for (int i = 0; i < 5; i++) {
+        out.send(json("{\"n\": " + i + "}"));
+      }
+      await(() -> s.alpha.arrived().size() == 5, Duration.ofSeconds(10), "all five across");
+      ReliabilityTest.sleep(1500);
+      // at least the last waits: its outcome is known, but only a nudge has it taken
+      assertThat(out.inboxSize()).as("acknowledged, but the nudges were refused").isPositive();
+      s.beta.refuseNudges(false);
+      // nothing else happens on the pairing now: only the tick can nudge again
+      await(() -> out.inboxSize() == 0, Duration.ofSeconds(5), "taken after the next tick");
+      assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(5));
+    }
+  }
 }
