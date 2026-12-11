@@ -4,12 +4,12 @@ package com.modcron.nodes.bridge;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
 import com.modcron.node.Problem;
+import com.modcron.node.ServiceRole;
 import com.modcron.node.ServiceType;
 import com.modcron.nodes.bridge.side.Side;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -17,11 +17,13 @@ import java.util.regex.Pattern;
  * Its key pair, the other side's pinned key and an open pairing code are the service's own secrets;
  * nothing else about the other side is typed in.
  *
- * <p>Node API 0.10 adds to the annotation: {@code prefix = "bridge"}, the endpoint (listening) and
- * the link (connecting), and {@code role(settings)} from {@link #role()}.
+ * <p>A listening pairing runs its endpoint ({@link PairingEndpoint}) at {@code /bridge<path>} on the
+ * flows listener; a connecting one runs its link ({@link PairingLink}).
  *
  * @param role listen or connect
- * @param path listening: the path under {@code /bridge/} on the flows listener
+ * @param listener listening: the flows listener
+ * @param path listening: the path under {@code /bridge} on the flows listener, such as {@code
+ *     /branch-office}
  * @param address connecting: the other side's address; listening: this server's own, as the other
  *     side reaches it
  * @param pairingCode a pairing code the other side made, pasted once
@@ -33,6 +35,10 @@ import java.util.regex.Pattern;
     id = "bridge-pairing",
     name = "Bridge pairing",
     icon = "arrows-exchange",
+    endpoint = PairingEndpoint.class,
+    link = PairingLink.class,
+    roleField = "role",
+    prefix = "bridge",
     description =
         "One paired, encrypted, reliable connection to another Modcron server or to an app."
             + " One side listens (on the flows port, at /bridge/<path>) and makes a pairing code;"
@@ -43,21 +49,27 @@ import java.util.regex.Pattern;
 public record BridgePairing(
     @Field(
             label = "Role",
-            kind = FieldKind.SELECT,
-            options = {"listen", "connect"},
-            defaultValue = "\"connect\"",
+            defaultValue = "\"CONNECT\"",
             required = true,
             help =
                 "Listen: the other side connects to this server, on the flows port. Connect: this"
                     + " server connects to the other side (it may sit behind NAT or a VPN). An app"
                     + " always listens, so a pairing with an app connects.")
-        String role,
+        ServiceRole role,
+    @Field(
+            label = "Listener",
+            kind = FieldKind.LISTENER,
+            pathField = "path",
+            webSocket = true,
+            showWhen = "role=LISTEN",
+            help = "Listening: the flows listener; empty for the standard one.")
+        String listener,
     @Field(
             label = "Path",
-            showWhen = "role=listen",
+            showWhen = "role=LISTEN",
             help =
-                "Listening: the path under /bridge/ on the flows port, such as 'branch-office':"
-                    + " letters, digits, '-' and '_'.")
+                "Listening: the path under /bridge on the flows port, such as /branch-office:"
+                    + " a '/', then letters, digits, '-' and '_'.")
         String path,
     @Field(
             label = "Address",
@@ -95,13 +107,11 @@ public record BridgePairing(
                     + " side at once, so a fast side cannot swamp a slow one.")
         Integer windowMiB) {
 
-  static final Pattern PATH = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+  static final Pattern PATH = Pattern.compile("/[A-Za-z0-9_-]{1,64}");
 
-  /** {@return listen or connect} */
+  /** {@return listen or connect; unset is listen, as the engine runs it} */
   public Side.Role roleOrDefault() {
-    return "listen".equals(role == null ? "" : role.strip().toLowerCase(Locale.ROOT))
-        ? Side.Role.LISTEN
-        : Side.Role.CONNECT;
+    return role == ServiceRole.CONNECT ? Side.Role.CONNECT : Side.Role.LISTEN;
   }
 
   /** {@return the largest message this side takes, in bytes} */
@@ -128,14 +138,10 @@ public record BridgePairing(
   /** {@return what is wrong with these settings, for the draft check} */
   public List<Problem> problems() {
     List<Problem> problems = new ArrayList<>();
-    if (role != null && !role.isBlank()
-        && !List.of("listen", "connect").contains(role.strip().toLowerCase(Locale.ROOT))) {
-      problems.add(Problem.error("role", "Choose listen or connect."));
-    }
     if (roleOrDefault() == Side.Role.LISTEN
         && (path == null || !PATH.matcher(path.strip()).matches())) {
-      problems.add(Problem.error("path", "Listening needs a path under /bridge/: 1 to 64"
-          + " letters, digits, '-' or '_'."));
+      problems.add(Problem.error("path", "Listening needs a path under /bridge, such as"
+          + " /branch-office: a '/', then 1 to 64 letters, digits, '-' or '_'."));
     }
     if (address != null && !address.isBlank()) {
       try {

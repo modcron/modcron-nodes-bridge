@@ -56,8 +56,8 @@ class LoadTest {
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "files", null,
           null));
       s.pairAndStart();
-      s.alpha.redeployPairing("to-beta", new BridgePairing("listen", "beta",
-          s.alpha.address("beta"), null, null, 1, 4));
+      s.alpha.redeployPairing("to-beta", new BridgePairing(com.modcron.node.ServiceRole.LISTEN, null,
+          "/beta", s.alpha.address("beta"), null, null, 1, 4));
       await(() -> TwoServers.up(s.beta, "to-alpha")
           && TwoServers.side(s.beta, "to-alpha").lastOffers() != null, Duration.ofSeconds(20),
           "up again, alpha taking at most 1 MiB");

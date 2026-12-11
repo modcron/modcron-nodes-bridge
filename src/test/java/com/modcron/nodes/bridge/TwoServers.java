@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.bridge;
 
+import com.modcron.node.ServiceRole;
 import com.modcron.nodes.bridge.standin.CutProxy;
 import com.modcron.nodes.bridge.standin.StandInServer;
 import java.nio.file.Path;
@@ -27,11 +28,11 @@ final class TwoServers implements AutoCloseable {
   }
 
   static BridgePairing listening(String path, String address) {
-    return new BridgePairing("listen", path, address, null, null, 64, 4);
+    return new BridgePairing(ServiceRole.LISTEN, null, "/" + path, address, null, null, 64, 4);
   }
 
   static BridgePairing connecting(String code) {
-    return new BridgePairing("connect", null, null, code, null, 64, 4);
+    return new BridgePairing(ServiceRole.CONNECT, null, null, null, code, null, 64, 4);
   }
 
   CutProxy proxy;

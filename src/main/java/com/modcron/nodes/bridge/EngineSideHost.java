@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.bridge;
 
+import com.modcron.bridge.protocol.Frame;
+import com.modcron.node.Hop;
+import com.modcron.node.Incoming;
 import com.modcron.node.Logger;
+import com.modcron.node.MemberGone;
+import com.modcron.node.Message;
+import com.modcron.node.NodeError;
+import com.modcron.node.TriggerDisabled;
+import com.modcron.nodes.bridge.side.Attached;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.Set;
 import com.modcron.node.Member;
 import com.modcron.node.Members;
 import com.modcron.node.NodeMemory;
@@ -18,10 +29,8 @@ import java.util.List;
 import tools.jackson.databind.JsonNode;
 
 /**
- * What the engine gives a running pairing, from its endpoint's or its link's host: the members,
- * the log, working memory and the status line. The pieces of Node API 0.10 still to come say so in
- * words when used: the server id and name, {@code newMessage(Incoming)} with {@code member.emit},
- * {@code Member.offerAgain()}, and the service host's own secrets and data folder.
+ * What the engine gives a running pairing, from its endpoint's or its link's host. The one piece of
+ * Node API 0.10 still to come, {@code Member.offerAgain()}, says so in words when used.
  */
 final class EngineSideHost implements SideHost {
   /** The parts of an endpoint's or a link's host a pairing uses. */
@@ -35,6 +44,16 @@ final class EngineSideHost implements SideHost {
     NodeMemory memory();
 
     void statusText(String text);
+
+    String serverId();
+
+    String serverName();
+
+    Message newMessage(Incoming incoming);
+
+    OwnSecrets ownSecrets() throws NodeError;
+
+    Path pluginData() throws NodeError;
   }
 
   /**
@@ -44,6 +63,31 @@ final class EngineSideHost implements SideHost {
    */
   static View of(com.modcron.node.EndpointHost<BridgePairing> host) {
     return new View() {
+      @Override
+      public String serverId() {
+        return host.serverId();
+      }
+
+      @Override
+      public String serverName() {
+        return host.serverName();
+      }
+
+      @Override
+      public Message newMessage(Incoming incoming) {
+        return host.newMessage(incoming);
+      }
+
+      @Override
+      public OwnSecrets ownSecrets() throws NodeError {
+        return host.ownSecrets();
+      }
+
+      @Override
+      public Path pluginData() throws NodeError {
+        return host.pluginData();
+      }
+
       @Override
       public String serviceName() {
         return host.serviceName();
@@ -78,6 +122,31 @@ final class EngineSideHost implements SideHost {
    */
   static View of(com.modcron.node.LinkHost<BridgePairing> host) {
     return new View() {
+      @Override
+      public String serverId() {
+        return host.serverId();
+      }
+
+      @Override
+      public String serverName() {
+        return host.serverName();
+      }
+
+      @Override
+      public Message newMessage(Incoming incoming) {
+        return host.newMessage(incoming);
+      }
+
+      @Override
+      public OwnSecrets ownSecrets() throws NodeError {
+        return host.ownSecrets();
+      }
+
+      @Override
+      public Path pluginData() throws NodeError {
+        return host.pluginData();
+      }
+
       @Override
       public String serviceName() {
         return host.serviceName();
@@ -132,12 +201,13 @@ final class EngineSideHost implements SideHost {
 
   @Override
   public String serverId() {
-    throw notYet("the server's id");
+    return view.serverId();
   }
 
   @Override
   public String serverName() {
-    throw notYet("the server's name");
+    String name = view.serverName();
+    return name == null || name.isBlank() ? view.serverId() : name;
   }
 
   @Override
@@ -162,7 +232,45 @@ final class EngineSideHost implements SideHost {
   @Override
   public void hand(Taker taker, Arrival arrival, Duration deadline, Answering answering)
       throws NotTaken {
-    throw notYet("messages that keep the trace and history they came with");
+    Member member = view.members().all().stream()
+        .filter(m -> m.nodeId().equals(taker.memberId())).findFirst()
+        .orElseThrow(() -> new NotTaken(Frame.Result.BUSY, "'" + taker.name()
+            + "' is being deployed again: try again shortly"));
+    Message message;
+    try {
+      message = view.newMessage(incoming(arrival));
+      for (Attached a : arrival.attachments()) {
+        byte[] bytes = new byte[Math.toIntExact(a.size())];
+        a.data().get(bytes);
+        message = message.withAttachment(a.name(), a.contentType(), bytes);
+      }
+    } catch (IllegalArgumentException e) {
+      throw new NotTaken(Frame.Result.REFUSED, e.getMessage());
+    }
+    try {
+      if (answering == null) {
+        member.emit(message);
+      } else {
+        member.call(message, deadline, new AnsweringCaller(answering));
+      }
+    } catch (MemberGone e) {
+      throw new NotTaken(Frame.Result.BUSY, e.getMessage());
+    } catch (TriggerDisabled e) {
+      // switched off, backed up (Overloaded) or the server stopping: try again later
+      throw new NotTaken(Frame.Result.BUSY, e.getMessage());
+    } catch (NodeError e) {
+      throw new NotTaken(Frame.Result.REFUSED, e.getMessage());
+    }
+  }
+
+  private static Incoming incoming(Arrival arrival) {
+    List<Hop> history = new ArrayList<>();
+    for (Frame.Hop hop : arrival.history()) {
+      history.add(new Hop(hop.node(), hop.node(), hop.kind().wire(), "", hop.at(), null,
+          Set.of(), arrival.priority(), Map.of(), null, hop.id(), hop.name()));
+    }
+    return new Incoming(arrival.traceId(), arrival.payload(), Carrying.tagsIn(arrival.tags()),
+        Carrying.priorityIn(arrival.priority()), history);
   }
 
   @Override
@@ -177,7 +285,8 @@ final class EngineSideHost implements SideHost {
 
   @Override
   public List<String> watchers() {
-    return ofTypes(List.of("bridge-status"));
+    return view.members().all().stream().filter(m -> "bridge-status".equals(m.type()))
+        .map(Member::nodeId).toList();
   }
 
   private List<String> ofTypes(List<String> types) {
@@ -187,7 +296,16 @@ final class EngineSideHost implements SideHost {
 
   @Override
   public void emitStatus(String memberId, Status status) {
-    throw notYet("a way to send from a member trigger");
+    for (Member member : view.members().all()) {
+      if (member.nodeId().equals(memberId)) {
+        try {
+          member.emit(StatusPayload.message(view, status));
+        } catch (NodeError | TriggerDisabled e) {
+          view.log().warn("Bridge Status '" + member.name() + "' did not take the state: "
+              + e.getMessage());
+        }
+      }
+    }
   }
 
   @Override
@@ -197,12 +315,22 @@ final class EngineSideHost implements SideHost {
 
   @Override
   public OwnSecrets secrets() {
-    throw notYet("own secrets");
+    try {
+      return view.ownSecrets();
+    } catch (NodeError e) {
+      throw new IllegalStateException(e.getMessage(), e);
+    }
   }
 
   @Override
   public Path data() {
-    throw notYet("a data folder");
+    try {
+      Path folder = view.pluginData().resolve("pairings").resolve(view.serviceName());
+      java.nio.file.Files.createDirectories(folder);
+      return folder;
+    } catch (NodeError | java.io.IOException e) {
+      throw new IllegalStateException("The pairing's folder cannot be used: " + e.getMessage(), e);
+    }
   }
 
   @Override

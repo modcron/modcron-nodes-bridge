@@ -7,6 +7,7 @@ import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
 import com.modcron.node.NodeType;
 import com.modcron.node.Problem;
+import com.modcron.node.Served;
 import com.modcron.node.TriggerHost;
 import com.modcron.node.TriggerNode;
 import java.util.List;
@@ -21,7 +22,8 @@ import java.util.List;
         "Sends the state of a Bridge pairing once at start, then on every change: {pairing,"
             + " state: \"up\" or \"down\", otherSide: {kind, name, id}, since, reason}. To go on"
             + " only while the bridge is up, lead it to a Gate or a Control node.")
-public class BridgeStatus implements TriggerNode<BridgeStatus.Config> {
+public class BridgeStatus
+    implements TriggerNode<BridgeStatus.Config>, Served<BridgeStatus.Config> {
 
   /**
    * Bridge Status's configuration.

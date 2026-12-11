@@ -630,7 +630,7 @@ public final class StandInServer implements AutoCloseable {
   WebSocketHandler listening(String path) {
     for (Map.Entry<String, Running> e : running.entrySet()) {
       BridgePairing settings = pairings.get(e.getKey());
-      if (e.getValue().listening() != null && path.equals(settings.path())) {
+      if (e.getValue().listening() != null && ("/" + path).equals(settings.path())) {
         return e.getValue().listening();
       }
     }
