@@ -10,6 +10,8 @@ import com.modcron.bridge.protocol.FrameCodec;
 import com.modcron.bridge.protocol.ProtocolViolation;
 import com.modcron.bridge.protocol.session.Session;
 import com.modcron.bridge.protocol.session.SessionClosed;
+import com.modcron.node.MemoryLease;
+import com.modcron.node.Overloaded;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -39,6 +41,7 @@ final class Intake {
   private final long maxMessageBytes;
   private final Map<String, Worker> byName = new HashMap<>();
   private final Map<Session, Inflow> inflows = new ConcurrentHashMap<>();
+  private final Map<UUID, MemoryLease> leases = new ConcurrentHashMap<>();
 
   /** What arrives on one session: attachments being received, names held, calls withdrawn. */
   private static final class Inflow {
@@ -145,6 +148,7 @@ final class Intake {
       assembly.current = null;
       if (!Attached.sha256(whole.duplicate()).equals(info.sha256())) {
         inflow.assemblies.remove(chunk.messageId());
+        release(chunk.messageId());
         send(session, new Ack(chunk.messageId(), Result.REFUSED,
             "the attachment " + info.name() + " does not match its sha256"));
         return;
@@ -164,16 +168,42 @@ final class Intake {
    * @param session the session
    */
   void closed(Session session) {
-    inflows.remove(session);
+    Inflow inflow = inflows.remove(session);
+    if (inflow != null) {
+      inflow.assemblies.keySet().forEach(this::release);
+    }
     synchronized (this) {
       for (Worker worker : byName.values()) {
-        worker.queue.removeIf(w -> w.session() == session);
+        dropQueued(worker, w -> w.session() == session);
       }
     }
   }
 
+  /** Gives back the working memory held for a message's attachments, if any. */
+  private void release(UUID id) {
+    MemoryLease lease = leases.remove(id);
+    if (lease != null) {
+      lease.close();
+    }
+  }
+
+  private boolean dropQueued(Worker worker, java.util.function.Predicate<Work> which) {
+    boolean any = false;
+    for (var it = worker.queue.iterator(); it.hasNext(); ) {
+      Work w = it.next();
+      if (which.test(w)) {
+        it.remove();
+        release(w.msg().id());
+        any = true;
+      }
+    }
+    return any;
+  }
+
   private void arrived(Session session, Inflow inflow, Frame frame, List<AttachmentInfo> infos,
       UUID id) {
+    // sent again: its chunks are this time's (the chunks of one message come together)
+    inflow.skipping.remove(id);
     long arrival = System.nanoTime();
     long size = FrameCodec.encode(frame).jsonBytes();
     for (AttachmentInfo info : infos) {
@@ -184,6 +214,20 @@ final class Intake {
       send(session, new Ack(id, Result.TOO_LARGE, "too large: " + size
           + " bytes; this side takes at most " + maxMessageBytes));
       return;
+    }
+    long attachmentBytes = size - FrameCodec.encode(frame).jsonBytes();
+    if (attachmentBytes > 0) {
+      try {
+        leases.put(id, host.memory().reserve(attachmentBytes));
+      } catch (Overloaded e) {
+        inflow.skipping.add(id);
+        if (frame instanceof Frame.Msg msg) {
+          inflow.heldAt.putIfAbsent(msg.to(), id);
+        }
+        send(session, new Ack(id, Result.BUSY, "no room for its attachments now: "
+            + e.getMessage()));
+        return;
+      }
     }
     Assembly assembly = new Assembly(frame, infos, arrival);
     skipEmpty(assembly);
@@ -206,18 +250,22 @@ final class Intake {
       List<Attached> files) {
     if (frame instanceof Frame.Answer answer) {
       sending.answer(answer, files);
+      // the node that takes the answer counts it from then on
+      release(answer.id());
       send(session, new Ack(answer.id(), Result.TAKEN, null));
       return;
     }
     Frame.Msg msg = (Frame.Msg) frame;
     IdBook.Entry before = seen.get(msg.id());
     if (before != null) {
+      release(msg.id());
       repeat(session, msg.id(), before);
       return;
     }
     UUID heldAt = inflow.heldAt.get(msg.to());
     if (heldAt != null) {
       if (!heldAt.equals(msg.id())) {
+        release(msg.id());
         send(session, new Ack(msg.id(), Result.BUSY, "held: an earlier message to '" + msg.to()
             + "' waits"));
         return;
@@ -225,6 +273,7 @@ final class Intake {
       inflow.heldAt.remove(msg.to());
     }
     if (taker(msg.to()).isEmpty()) {
+      release(msg.id());
       inflow.heldAt.put(msg.to(), msg.id());
       send(session, new Ack(msg.id(), Result.UNKNOWN_NAME, "nothing here takes '" + msg.to()
           + "'"));
@@ -251,7 +300,7 @@ final class Intake {
     }
     synchronized (this) {
       for (Worker worker : byName.values()) {
-        if (worker.queue.removeIf(w -> w.session() == session && w.msg().id().equals(id))) {
+        if (dropQueued(worker, w -> w.session() == session && w.msg().id().equals(id))) {
           send(session, new Ack(id, Result.EXPIRED, "withdrawn by the caller"));
           return;
         }
@@ -262,6 +311,15 @@ final class Intake {
   }
 
   private void handle(Work work) {
+    try {
+      handOn(work);
+    } finally {
+      // in the flow now, the message is counted by the engine
+      release(work.msg().id());
+    }
+  }
+
+  private void handOn(Work work) {
     Session session = work.session();
     Frame.Msg msg = work.msg();
     if (session.isClosed()) {
@@ -329,7 +387,7 @@ final class Intake {
                 + msg.to() + "' waits"));
           }
         }
-        worker.queue.removeIf(w -> w.session() == session);
+        dropQueued(worker, w -> w.session() == session);
       }
     }
     send(session, new Ack(msg.id(), result, words));

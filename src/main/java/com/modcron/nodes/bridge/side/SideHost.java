@@ -2,6 +2,7 @@
 package com.modcron.nodes.bridge.side;
 
 import com.modcron.node.Logger;
+import com.modcron.node.NodeMemory;
 import com.modcron.node.OwnSecrets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -70,6 +71,12 @@ public interface SideHost {
 
   /** {@return a folder of this pairing's own: the ids it took and when it first sent} */
   Path data();
+
+  /**
+   * {@return working memory for the attachments of a message being received, until it is in a
+   *     flow: the namespace's share, or the server's for a server service}
+   */
+  NodeMemory memory();
 
   /** {@return the pairing's log} */
   Logger log();

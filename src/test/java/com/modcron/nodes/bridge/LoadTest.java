@@ -7,6 +7,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.node.Attachment;
 import com.modcron.node.Message;
+import com.modcron.nodes.bridge.standin.BoundedMemory;
+import com.modcron.nodes.bridge.side.Side;
 import com.modcron.nodes.bridge.standin.StandInNode;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -94,6 +96,33 @@ class LoadTest {
       s.alpha.disable("a-in", false);
       await(() -> s.alpha.arrived().size() == 100, Duration.ofSeconds(40), "the second fifty");
       assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(100));
+      assertThat(out.errors()).isEmpty();
+    }
+  }
+
+  @Test
+  void attachmentsWaitForWorkingMemoryAndGiveItBack() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      BoundedMemory memory = new BoundedMemory(20L << 20);
+      s.alpha.memory(memory);
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "files", null,
+          null));
+      // a window wide enough for all three at once, so the memory is what holds them back
+      java.util.function.UnaryOperator<Side.Settings> wide = t -> new Side.Settings(t.role(),
+          t.address(), t.pastedCode(), t.maxMessageBytes(), 64L << 20, t.timing(),
+          Duration.ofMillis(50), t.firstBackoff());
+      s.alpha.tune(wide);
+      s.beta.tune(wide);
+      s.pairAndStart();
+      for (int i = 0; i < 3; i++) {
+        out.deliver(out.message(json("{\"n\": " + i + "}")).withAttachment("f.bin",
+            "application/octet-stream", new byte[12 << 20]));
+      }
+      await(() -> s.alpha.arrived().size() == 3, Duration.ofSeconds(60), "all three");
+      assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(3));
+      assertThat(memory.held()).isZero();
+      assertThat(memory.refused()).as("held back for want of memory").isPositive();
       assertThat(out.errors()).isEmpty();
     }
   }

@@ -145,6 +145,7 @@ public final class StandInServer implements AutoCloseable {
   private final List<String> logLines = new CopyOnWriteArrayList<>();
   private final Set<String> disabled = ConcurrentHashMap.newKeySet();
   private volatile Predicate<String> busy = n -> false;
+  private volatile com.modcron.node.NodeMemory memory = com.modcron.node.NodeMemory.UNCOUNTED;
   private volatile java.util.function.UnaryOperator<Side.Settings> tuning = s -> s;
   private ScheduledExecutorService timers;
   private Tomcat tomcat;
@@ -327,6 +328,15 @@ public final class StandInServer implements AutoCloseable {
    */
   public void tune(java.util.function.UnaryOperator<Side.Settings> change) {
     tuning = change;
+  }
+
+  /**
+   * Gives the pairings this working memory for what they receive.
+   *
+   * @param newMemory the memory
+   */
+  public void memory(com.modcron.node.NodeMemory newMemory) {
+    memory = newMemory;
   }
 
   /** {@return what Bridge Ins emitted, in order} */
@@ -811,6 +821,11 @@ public final class StandInServer implements AutoCloseable {
         throw new java.io.UncheckedIOException(e);
       }
       return folder;
+    }
+
+    @Override
+    public com.modcron.node.NodeMemory memory() {
+      return memory;
     }
 
     @Override
