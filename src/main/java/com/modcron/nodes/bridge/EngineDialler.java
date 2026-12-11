@@ -78,7 +78,7 @@ final class EngineDialler implements Dialler {
         }
       }
     });
-    opening.whenComplete((link, failure) -> {
+    var _ = opening.whenComplete((link, failure) -> {
       if (opening.isCancelled()) {
         registration.close();
       }
