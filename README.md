@@ -67,6 +67,11 @@ restarted; a busy or switched-off Bridge In (backpressure); the largest-message 
 listener other than the standard one; long runs and cuts. Operate does not yet show the hops a message made on the
 other server (its history view is rebuilt from the local message log); the hops travel.
 
+## Later
+
+- **Exactly once across a hard kill**, through an external id the engine remembers (a message brought in with the
+  sender's id, refused as a repeat by the engine itself), instead of the `bridge-maybe-twice` tag.
+
 ## Licence
 
 Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
