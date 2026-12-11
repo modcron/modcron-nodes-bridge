@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.bridge;
 
+import com.modcron.nodes.bridge.standin.CutProxy;
 import com.modcron.nodes.bridge.standin.StandInServer;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -33,11 +34,27 @@ final class TwoServers implements AutoCloseable {
     return new BridgePairing("connect", null, null, code, null, 64, 4);
   }
 
+  CutProxy proxy;
+
   /** Starts alpha listening, makes its code, starts beta connecting with it, waits until up. */
   void pairAndStart() throws Exception {
+    pairAndStart(false);
+  }
+
+  /**
+   * As {@link #pairAndStart()}, beta reaching alpha through a proxy that can cut the connection.
+   *
+   * @param viaProxy whether through a {@link CutProxy}
+   */
+  void pairAndStart(boolean viaProxy) throws Exception {
     alpha.pairing("to-beta", listening("beta", null));
     alpha.start();
-    alpha.redeployPairing("to-beta", listening("beta", alpha.address("beta")));
+    String address = alpha.address("beta");
+    if (viaProxy) {
+      proxy = new CutProxy(alpha.port());
+      address = "ws://127.0.0.1:" + proxy.port() + "/bridge/beta";
+    }
+    alpha.redeployPairing("to-beta", listening("beta", address));
     String code = alpha.side("to-beta").makeCode().text();
     beta.pairing("to-alpha", connecting(code));
     beta.start();
@@ -87,8 +104,11 @@ final class TwoServers implements AutoCloseable {
   }
 
   @Override
-  public void close() {
+  public void close() throws java.io.IOException {
     beta.close();
     alpha.close();
+    if (proxy != null) {
+      proxy.close();
+    }
   }
 }

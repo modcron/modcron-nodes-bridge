@@ -128,6 +128,7 @@ public final class StandInServer implements AutoCloseable {
   private final List<String> logLines = new CopyOnWriteArrayList<>();
   private final Set<String> disabled = ConcurrentHashMap.newKeySet();
   private volatile Predicate<String> busy = n -> false;
+  private volatile java.util.function.UnaryOperator<Side.Settings> tuning = s -> s;
   private ScheduledExecutorService timers;
   private Tomcat tomcat;
   private int port;
@@ -302,6 +303,15 @@ public final class StandInServer implements AutoCloseable {
     busy = whichNames;
   }
 
+  /**
+   * Changes how pairings started from now on run: shorter times, for tests.
+   *
+   * @param change what to change
+   */
+  public void tune(java.util.function.UnaryOperator<Side.Settings> change) {
+    tuning = change;
+  }
+
   /** {@return what Bridge Ins emitted, in order} */
   public List<Arrived> arrived() {
     return arrived;
@@ -380,7 +390,7 @@ public final class StandInServer implements AutoCloseable {
    */
   public void startPairing(String pairing) throws NodeError {
     BridgePairing settings = pairings.get(pairing);
-    Side side = new Side(new Host(pairing), settings.sideSettings(), clock);
+    Side side = new Side(new Host(pairing), tuning.apply(settings.sideSettings()), clock);
     running.put(pairing, new Running(side,
         settings.roleOrDefault() == Side.Role.LISTEN ? new ListeningLink(side) : null));
   }

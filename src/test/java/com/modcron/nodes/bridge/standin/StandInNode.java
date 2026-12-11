@@ -62,6 +62,7 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
   private final Path inboxFile;
   private final TreeMap<Long, Entry> inbox = new TreeMap<>();
   private final Map<String, Long> seqById = new HashMap<>();
+  private final java.util.TreeSet<Long> offered = new java.util.TreeSet<>();
   private final List<Out> out = new CopyOnWriteArrayList<>();
   private final List<Out> errors = new CopyOnWriteArrayList<>();
   private final Host host = new Host();
@@ -171,6 +172,7 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
   private void put(StandInMessage m) {
     inbox.put(m.arrivalSeq(), new Entry(m));
     seqById.put(m.id(), m.arrivalSeq());
+    offered.add(m.arrivalSeq());
   }
 
   /** Has its handed-back messages offered again: the first comes to {@code onMessage}. */
@@ -194,17 +196,12 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
       synchronized (this) {
         next = null;
         while (!stopping) {
-          for (Entry e : inbox.values()) {
-            if (!e.notYet) {
-              next = e.message;
-              break;
-            }
-          }
-          if (next == null && nudged) {
+          if (!offered.isEmpty()) {
+            next = inbox.get(offered.first()).message;
+          } else if (nudged) {
             nudged = false;
-            for (Entry e : inbox.values()) {
-              next = e.message;
-              break;
+            if (!inbox.isEmpty()) {
+              next = inbox.firstEntry().getValue().message;
             }
           }
           if (next != null) {
@@ -264,8 +261,10 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
         }
         if (handedBack.contains(inHand)) {
           inbox.get(seq).notYet = true;
+          offered.remove(seq);
         } else {
           inbox.remove(seq);
+          offered.remove(seq);
           seqById.remove(inHand);
           persistRemove(inHand);
         }
@@ -309,6 +308,7 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
   private synchronized void load() throws IOException {
     inbox.clear();
     seqById.clear();
+    offered.clear();
     Files.createDirectories(inboxFile.getParent());
     if (Files.exists(inboxFile)) {
       Map<String, StandInMessage> kept = new LinkedHashMap<>();
