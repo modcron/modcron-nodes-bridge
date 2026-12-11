@@ -143,6 +143,12 @@ public record BridgePairing(
       problems.add(Problem.error("path", "Listening needs a path under /bridge, such as"
           + " /branch-office: a '/', then 1 to 64 letters, digits, '-' or '_'."));
     }
+    if (roleOrDefault() == Side.Role.LISTEN) {
+      // TODO(landing blocker): drop once a control action can answer its caller alone (ActionAnswer)
+      problems.add(Problem.warning("role", "For now, Make pairing code writes the code to the node"
+          + " log, where anyone who may read this server's log sees it: pair right after making"
+          + " it. A code works once and for 10 minutes."));
+    }
     if (address != null && !address.isBlank()) {
       try {
         URI uri = URI.create(address.strip());

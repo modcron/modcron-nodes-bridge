@@ -23,6 +23,8 @@ final class PairingActions {
     try {
       Side side = Pairings.current().side(host, pairing);
       PairingCode code = side.makeCode();
+      // TODO(landing blocker): a one-time secret does not belong in a log; return it to the caller
+      // alone once a control action can answer (ActionAnswer), and log only that a code was made.
       host.log().info("Pairing code for '" + pairing + "', valid until " + code.expires()
           + " and usable once; paste it on the other side: " + code.text());
     } catch (NodeError e) {
