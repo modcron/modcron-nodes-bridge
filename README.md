@@ -27,18 +27,19 @@ waiting", or the words of a refusal (another protocol version, a key not paired)
 
 ## Delivery
 
-A message sent through Bridge Out or Bridge Call is **never taken twice** on the other side and **never lost while
-both servers run**: it stays in the sending node's inbox (saved across a restart) until the other side acknowledges
-it, and the other side keeps the ids it took for 24 hours, on disk, so a message sent again is answered "taken
-already". The id is on disk as *being handed on* before the flow gets the message:
+A message sent through Bridge Out or Bridge Call is **never lost** and **never taken twice while both servers run**:
+it stays in the sending node's inbox (saved across a restart) until the other side acknowledges it, and the other
+side keeps the ids it took for 24 hours, on disk, so a message sent again is answered "taken already". The id is on
+disk as *being handed on* before the flow gets the message:
 
 - when the disk refuses it (full), nothing is taken: the sender is told *busy* in words, keeps the message and sends
   it again later, and the node log says so once;
-- when the server stops in the instant between handing the message to the flow and keeping it as taken, it is not
-  handed on again after the restart (it may be in the flow), and the node log names it, so a person can ask for it
-  again if the flow does not have it. This is the one place where "never twice" is kept over "always once".
+- when the server stops in the instant between handing the message to the flow and keeping it as taken, the flow
+  may or may not have it, and the engine cannot be asked by the message's id: after the restart it is handed on
+  **again**, tagged `bridge-maybe-twice=<its id>`, and the node log names it. **At most one repeat, with a known id;
+  never a loss.** A flow that must not act twice can drop a second message with the same tag value.
 
-
+## Build
 
 Needs Java 26 or newer and Maven, with the Modcron Node API and the bridge library (`modcron-bridge-java`, `mvn
 install`) in the local Maven repository: `mvn verify`. The jar carries the bridge protocol, moved under the plugin's
@@ -49,9 +50,9 @@ The pairing's logic is free of the engine and reaches it through one port, `Side
 
 ## What has been proven, and what not yet
 
-**On a stand-in engine** (`mvn verify`, 31 tests, `src/test/.../standin`): two servers bridged over real WebSockets
+**On a stand-in engine** (`mvn verify`, 32 tests, `src/test/.../standin`): two servers bridged over real WebSockets
 through a proxy cutting at random, each restarted mid-run, 25,000 messages (100,000 with `-Dbridge.messages`): none
-lost, none twice, in order per name; half-open cuts; a full disk (nothing taken, busy in words, then every message once); damaged and cut-off frames and a slow writer (each ending the link in words or holding it back, none lost, none twice); offline under Wait, Drop and Error; calls both ways; a 16 MiB
+lost, none twice, in order per name; half-open cuts; a full disk (nothing taken, busy in words, then every message once); a stop while handing a message on (handed on again, marked, never lost); damaged and cut-off frames and a slow writer (each ending the link in words or holding it back, none lost, none twice); offline under Wait, Drop and Error; calls both ways; a 16 MiB
 attachment; a message too large refused in words; a slow receiver and a switched-off Bridge In; a newer protocol
 refused in words; a server bridged to an app on the bridge library.
 

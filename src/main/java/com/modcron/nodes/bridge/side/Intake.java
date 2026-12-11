@@ -257,7 +257,7 @@ final class Intake {
     }
     Frame.Msg msg = (Frame.Msg) frame;
     IdBook.Entry before = seen.get(msg.id());
-    if (before != null) {
+    if (before != null && !HANDING.equals(before.word())) {
       release(msg.id());
       repeat(session, msg.id(), before);
       return;
@@ -294,7 +294,8 @@ final class Intake {
   }
 
   private void withdraw(Session session, Inflow inflow, UUID id) {
-    if (seen.get(id) != null) {
+    IdBook.Entry before = seen.get(id);
+    if (before != null && !HANDING.equals(before.word())) {
       send(session, new Ack(id, Result.TAKEN, null));
       return;
     }
@@ -326,7 +327,8 @@ final class Intake {
       return;
     }
     IdBook.Entry before = seen.get(msg.id());
-    if (before != null) {
+    boolean maybeTwice = before != null && HANDING.equals(before.word());
+    if (before != null && !maybeTwice) {
       repeat(session, msg.id(), before);
       return;
     }
@@ -354,11 +356,22 @@ final class Intake {
       hold(session, msg, Result.BUSY, "'" + msg.to() + "' is switched off here for now");
       return;
     }
-    Arrival arrival = new Arrival(msg.id(), msg.to(), msg.payload(), msg.tags(), msg.priority(),
+    Map<String, String> tags = msg.tags();
+    if (maybeTwice) {
+      // The server stopped between recording the id as being handed on and keeping it as taken:
+      // the flow may or may not have it, and the engine cannot be asked by this id. A loss is
+      // worse than a repeat: hand it on again, marked with its id, and say so.
+      tags = new java.util.LinkedHashMap<>(tags);
+      tags.put(MAYBE_TWICE, msg.id().toString());
+      host.log().warn("Message " + msg.id() + " to '" + msg.to() + "' was being handed on when"
+          + " this server stopped: handed on again, tagged " + MAYBE_TWICE + "=" + msg.id()
+          + ", as the flow may not have it.");
+    }
+    Arrival arrival = new Arrival(msg.id(), msg.to(), msg.payload(), tags, msg.priority(),
         msg.traceId(), msg.history(), work.files());
-    // Never taken twice: the id is on disk as being handed on BEFORE the engine gets the message.
-    // When it cannot be recorded (a full disk), nothing is handed on: busy, in words, and the
-    // other side sends it again later.
+    // The id is on disk as being handed on BEFORE the engine gets the message. When it cannot be
+    // recorded (a full disk), nothing is handed on: busy, in words, and the other side sends it
+    // again later.
     String cannot = seen.tryPut(msg.id(), HANDING);
     if (cannot != null) {
       seen.forget(msg.id());
@@ -383,7 +396,7 @@ final class Intake {
       throw e;
     }
     // in the flow now: kept as taken in memory even if the disk refuses the line (then a restart
-    // finds "handing" and does not hand it on again)
+    // finds "handing" and hands it on again, marked: at most one repeat, with its id)
     keep(msg.id(), "taken");
     counts.taken.incrementAndGet();
     send(session, new Ack(msg.id(), Result.TAKEN, null));
@@ -391,6 +404,9 @@ final class Intake {
 
   /** The word kept while a message is being handed to the engine. */
   static final String HANDING = "handing";
+
+  /** The tag on a message handed on again after a stop in the middle of handing it on. */
+  public static final String MAYBE_TWICE = "bridge-maybe-twice";
 
   private void notTaken(UUID id) {
     seen.forget(id);
@@ -477,14 +493,6 @@ final class Intake {
 
   private void repeat(Session session, UUID id, IdBook.Entry before) {
     counts.repeats.incrementAndGet();
-    if (HANDING.equals(before.word())) {
-      // the server stopped (or the disk refused the line) between handing it on and keeping it
-      // as taken: the flow may have it; never hand it on twice, and say so
-      host.log().warn("Message " + id + " was being handed on when this server stopped: it is"
-          + " not handed on again. If the flow does not have it, ask the other side to send it"
-          + " once more.");
-      keep(id, "taken (was being handed on at a stop)");
-    }
     if (before.word().startsWith("refused ")) {
       send(session, new Ack(id, Result.REFUSED, before.word().substring("refused ".length())));
     } else {
