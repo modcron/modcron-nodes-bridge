@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.Optional;
 
@@ -96,7 +97,8 @@ public final class PairingKeys implements Pairing {
     X25519KeyPair keys = newKeys();
     secrets.delete(OTHER_KEY);
     PairingCode code = PairingCode.make(address, keys.publicKey(), name, clock.instant(), random);
-    secrets.put(OPEN_CODE, code.text());
+    // only the code's expiry and a hash of its token are kept: the code itself goes to the maker
+    secrets.put(OPEN_CODE, code.expires().toEpochMilli() + " " + hash(code.token()));
     return code;
   }
 
@@ -149,7 +151,7 @@ public final class PairingKeys implements Pairing {
           ? new Verdict.Pinned()
           : new Verdict.Refuse("not paired with this side: pair again");
     }
-    Optional<PairingCode> open = openCode();
+    Optional<OpenCode> open = openCode();
     if (open.isPresent()) {
       return open.get().isExpired(clock.instant())
           ? new Verdict.Refuse("this pairing code was used or has expired: make a new one")
@@ -167,7 +169,7 @@ public final class PairingKeys implements Pairing {
 
   @Override
   public String acceptToken(byte[] otherStaticKey, Hello otherHello) {
-    Optional<PairingCode> open = openCode();
+    Optional<OpenCode> open = openCode();
     if (open.isEmpty() || open.get().isExpired(clock.instant())
         || !open.get().tokenMatches(otherHello.token())) {
       return "this pairing code was used or has expired: make a new one";
@@ -190,8 +192,29 @@ public final class PairingKeys implements Pairing {
     }
   }
 
-  private Optional<PairingCode> openCode() {
-    return secrets.get(OPEN_CODE).map(PairingCode::parse);
+  private Optional<OpenCode> openCode() {
+    return secrets.get(OPEN_CODE).flatMap(OpenCode::read);
+  }
+
+  /** The code this side made and holds open, as kept: its expiry and a hash of its token. */
+  private record OpenCode(Instant expires, String tokenHash) {
+    static Optional<OpenCode> read(String kept) {
+      String[] parts = kept.split(" ", 2);
+      if (parts.length != 2 || !parts[0].matches("[0-9]{1,19}")) {
+        return Optional.empty(); // a code kept by an earlier build: make a new one
+      }
+      return Optional.of(new OpenCode(Instant.ofEpochMilli(Long.parseLong(parts[0])), parts[1]));
+    }
+
+    boolean isExpired(Instant now) {
+      return now.isAfter(expires);
+    }
+
+    boolean tokenMatches(String token) {
+      return token != null && MessageDigest.isEqual(
+          hash(token).getBytes(StandardCharsets.US_ASCII),
+          tokenHash.getBytes(StandardCharsets.US_ASCII));
+    }
   }
 
   private static String hash(String text) {
