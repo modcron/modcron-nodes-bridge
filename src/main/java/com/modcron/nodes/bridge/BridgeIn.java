@@ -89,6 +89,11 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
             + "' on this pairing: names are unique on a pairing."));
       }
     }
+    if (!draft.replyConnected()) {
+      problems.add(Problem.warning("name", "Nothing is connected to the reply connector: a"
+          + " message sent to '" + name + "' is taken, but a call to it gets 'no answer:"
+          + " nothing is connected to reply'."));
+    }
     return problems;
   }
 
