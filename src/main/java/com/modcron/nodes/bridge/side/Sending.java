@@ -552,13 +552,7 @@ final class Sending implements AutoCloseable {
     Frame frame;
     if (item.out != null) {
       Outgoing out = item.out;
-      Long left = null;
-      if (out.isCall()) {
-        left = Math.max(0, Duration.between(clock.instant(), out.deadline()).toMillis());
-      }
-      frame = new Frame.Msg(out.id(), out.to(), out.isCall(), left, out.payload(), out.tags(),
-          out.priority(), out.traceId(), out.history(),
-          out.attachments().stream().map(Attached::info).toList());
+      frame = frame(out, clock);
       if (firstSent.get(out.id()) == null) {
         firstSent.put(out.id(), "sent");
       }
@@ -578,6 +572,22 @@ final class Sending implements AutoCloseable {
         offset += n;
       }
     }
+  }
+
+  /**
+   * {@return a message as its frame on the wire, a call with the time it has left now}
+   *
+   * @param out the message
+   * @param clock the time
+   */
+  static Frame.Msg frame(Outgoing out, Clock clock) {
+    Long left = null;
+    if (out.isCall()) {
+      left = Math.max(0, Duration.between(clock.instant(), out.deadline()).toMillis());
+    }
+    return new Frame.Msg(out.id(), out.to(), out.isCall(), left, out.payload(), out.tags(),
+        out.priority(), out.traceId(), out.history(),
+        out.attachments().stream().map(Attached::info).toList());
   }
 
   /** Gives up messages first sent more than 24 hours ago, at most once a minute. */

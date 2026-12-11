@@ -71,6 +71,22 @@ class LoadTest {
   }
 
   @Test
+  void aPayloadOverTheJsonLimitIsRefusedInWordsBeforeItIsSent() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "files", null,
+          null));
+      s.pairAndStart();
+      String big = "x".repeat((16 << 20) + 1);
+      out.send(TwoServers.JSON.createObjectNode().put("text", big));
+      await(() -> out.errors().size() == 1, Duration.ofSeconds(20), "the error");
+      assertThat(out.errors().getFirst().what()).startsWith("too large: the message is")
+          .endsWith("put large data in an attachment");
+      assertThat(TwoServers.up(s.beta, "to-alpha")).as("the link stays up").isTrue();
+    }
+  }
+
+  @Test
   void aSlowReceiverAndASwitchedOffBridgeInHoldMessagesBackInOrder() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
       s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});

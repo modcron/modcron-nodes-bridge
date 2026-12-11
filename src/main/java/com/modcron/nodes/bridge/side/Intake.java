@@ -400,8 +400,16 @@ final class Intake {
       @Override
       public void answer(JsonNode payload, Map<String, String> tags, List<Attached> attachments) {
         if (once()) {
-          sending.submitAnswer(new Frame.Answer(UUID.randomUUID(), callId, payload, tags,
-              attachments.stream().map(Attached::info).toList(), null), attachments);
+          Frame.Answer answer = new Frame.Answer(UUID.randomUUID(), callId, payload, tags,
+              attachments.stream().map(Attached::info).toList(), null);
+          try {
+            FrameCodec.requireJsonWithinLimit(FrameCodec.encode(answer), "the answer");
+          } catch (IllegalArgumentException e) {
+            sending.submitAnswer(new Frame.Answer(UUID.randomUUID(), callId, null, null, null,
+                "too large: " + e.getMessage()), List.of());
+            return;
+          }
+          sending.submitAnswer(answer, attachments);
         }
       }
 
