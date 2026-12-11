@@ -5,9 +5,12 @@ import static com.modcron.nodes.bridge.TwoServers.await;
 import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.modcron.nodes.bridge.standin.FailingOnceAttachment;
+import com.modcron.nodes.bridge.standin.StandInMessage;
 import com.modcron.nodes.bridge.standin.StandInNode;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -133,6 +136,36 @@ class OfflineTest {
       // nothing else happens on the pairing now: only the tick can nudge again
       await(() -> out.inboxSize() == 0, Duration.ofSeconds(5), "taken after the next tick");
       assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(5));
+    }
+  }
+
+  @Test
+  void aSweptMessageThatCannotBeGivenNowWaitsAndGoesLater() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders",
+          "wait", null));
+      s.pairAndStart();
+      // the pairing stops: what the node is offered meanwhile is handed back, unseen by it
+      s.beta.stopPairing("to-alpha");
+      out.send(json("{\"n\": 0}"));
+      out.send(json("{\"n\": 1}"));
+      FailingOnceAttachment failing = new FailingOnceAttachment("f.bin", new byte[] {1, 2, 3});
+      StandInMessage m = (StandInMessage) out.message(json("{\"n\": 2}"));
+      out.deliver(new StandInMessage(m.id(), m.parentId(), m.traceId(), m.payload(), m.tags(),
+          m.priority(), Map.of("f.bin", failing), m.error(), m.history(), m.arrivedAt(),
+          m.arrivalSeq()));
+      await(() -> s.beta.node("b-out").alarm() != null, Duration.ofSeconds(5), "handed back");
+      ReliabilityTest.sleep(300);
+      // back: a nudge offers #0; the sweep gives #1, and #2 fails to be given once
+      s.beta.startPairing("to-alpha");
+      await(() -> s.alpha.arrived().size() >= 3, Duration.ofSeconds(15), "all three");
+      ReliabilityTest.sleep(1000);
+      assertThat(failing.failed()).as("the give failed once").isTrue();
+      assertThat(BridgeTest.numbers(s.alpha.arrived())).containsExactlyInAnyOrder(0, 1, 2);
+      assertThat(out.errors()).isEmpty();
+      assertThat(s.beta.logLines()).anyMatch(l -> l.contains("could not be given to the pairing"));
+      await(() -> out.inboxSize() == 0, Duration.ofSeconds(5), "acknowledged");
     }
   }
 }
