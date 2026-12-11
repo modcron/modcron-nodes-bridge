@@ -69,10 +69,13 @@ public class BridgeOut implements ProcessNode<BridgeOut.Config> {
   }
 
   private volatile NodeHost<Config> host;
+  private final java.util.concurrent.atomic.AtomicBoolean sweep =
+      new java.util.concurrent.atomic.AtomicBoolean(true);
 
   @Override
   public void start(NodeHost<Config> host) {
     this.host = host;
+    sweep.set(true); // a start: its inbox may hold messages the pairing has not been given
     NodeLines.watch(host, host.config().pairing());
   }
 
@@ -83,7 +86,7 @@ public class BridgeOut implements ProcessNode<BridgeOut.Config> {
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws Exception {
-    return Sender.handle(in, host, host.config().setup());
+    return Sender.handle(in, host, host.config().setup(), sweep);
   }
 
   @Override

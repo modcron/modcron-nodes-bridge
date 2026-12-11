@@ -5,6 +5,7 @@ import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
 import com.modcron.node.Outputs;
+import com.modcron.node.WaitingMessage;
 import com.modcron.nodes.bridge.side.Attached;
 import com.modcron.nodes.bridge.side.Outcome;
 import com.modcron.nodes.bridge.side.Outgoing;
@@ -67,15 +68,19 @@ final class Sender {
    * @param in the message
    * @param host the node's host
    * @param setup the node's configuration
+   * @param sweep set when the node may hold handed-back messages the pairing has not been given
+   *     (the node started, or a message was handed back while the pairing was not running)
    * @return what goes on: answers, errors, and the messages handed back again
    */
-  static Outputs handle(Message in, NodeHost<?> host, Setup setup) {
+  static Outputs handle(Message in, NodeHost<?> host, Setup setup,
+      java.util.concurrent.atomic.AtomicBoolean sweep) {
     Side side;
     try {
       side = Pairings.current().side(host, setup.pairing());
     } catch (NodeError e) {
       // the pairing is not running (starting, restarting or failed): the message waits, and the
       // pairing has it offered again when it runs
+      sweep.set(true);
       host.alarm(e.getMessage());
       return Outputs.notYet(in, null);
     }
@@ -94,8 +99,31 @@ final class Sender {
       }
     }
     if (mine != null) {
-      return add(result, in, mine);
+      result = add(result, in, mine);
+    } else {
+      result = give(result, in, host, side, id, setup);
     }
+    if (sweep.getAndSet(false)) {
+      // A nudge offers only the oldest handed-back message: those handed back while the pairing
+      // was not running (at a start, a restart of the node or of the pairing) are given to it
+      // here, in inbox order, and stay in the inbox until their outcome is known.
+      for (WaitingMessage waiting : host.inbox()) {
+        if (!waiting.notYet() || waiting.id().equals(in.id())
+            || side.holds(id(side, waiting.id()))) {
+          continue;
+        }
+        Message other = host.take(waiting.id());
+        if (other != null) {
+          result = give(result, other, host, side, id(side, other.id()), setup);
+        }
+      }
+    }
+    return result;
+  }
+
+  /** Gives one message the pairing does not hold yet to it, as the offline choice says. */
+  private static Outputs give(Outputs result, Message in, NodeHost<?> host, Side side, UUID id,
+      Setup setup) {
     if (!side.isUp() && !side.holds(id)) {
       switch (setup.whenOffline()) {
         case DROP -> {

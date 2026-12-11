@@ -86,4 +86,30 @@ class OfflineTest {
       assertThat(s.alpha.arrived()).hasSize(1);
     }
   }
+
+  @Test
+  void theSendingServerRestartedWithMessagesWaitingAndItsPairingStartingLateSendsThemAll()
+      throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      StandInNode<?> waiting = s.beta.out("wait", new BridgeOut.Config("to-alpha", "orders",
+          "wait", null));
+      s.pairAndStart();
+      s.alpha.stop();
+      await(() -> !TwoServers.side(s.beta, "to-alpha").isUp(), Duration.ofSeconds(5),
+          "beta sees alpha gone");
+      for (int i = 0; i < 5; i++) {
+        waiting.send(json("{\"n\": " + i + "}"));
+      }
+      await(() -> waiting.inboxSize() == 5, Duration.ofSeconds(5), "five waiting");
+      s.beta.stop();
+      s.alpha.start();
+      // as the engine may: the node is offered its saved messages before its pairing runs
+      s.beta.start(Duration.ofMillis(500));
+      await(() -> s.alpha.arrived().size() >= 5, Duration.ofSeconds(15), "all five");
+      ReliabilityTest.sleep(1000);
+      assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(5));
+      await(() -> s.beta.node("wait").inboxSize() == 0, Duration.ofSeconds(5), "acknowledged");
+    }
+  }
 }

@@ -396,13 +396,32 @@ public final class StandInServer implements AutoCloseable {
    * @throws Exception if something does not start
    */
   public void start() throws Exception {
+    start(Duration.ZERO);
+  }
+
+  /**
+   * Starts it, the pairings only after the nodes and a while later, as an engine whose links start
+   * on their own may (the nodes are offered their saved messages first).
+   *
+   * @param pairingsAfter how long after the nodes the pairings start; zero: before them
+   * @throws Exception if something does not start
+   */
+  public void start(Duration pairingsAfter) throws Exception {
     timers = Executors.newSingleThreadScheduledExecutor();
     startListener();
-    for (String pairing : pairings.keySet()) {
-      startPairing(pairing);
+    if (pairingsAfter.isZero()) {
+      for (String pairing : pairings.keySet()) {
+        startPairing(pairing);
+      }
     }
     for (StandInNode<?> node : senders.values()) {
       node.start();
+    }
+    if (!pairingsAfter.isZero()) {
+      Thread.sleep(pairingsAfter.toMillis());
+      for (String pairing : pairings.keySet()) {
+        startPairing(pairing);
+      }
     }
     for (Running r : running.values()) {
       r.side().membersChanged();
