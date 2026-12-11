@@ -151,6 +151,11 @@ def wait(what, check, seconds=60):
     raise AssertionError("waited %d s for %s; last: %s" % (seconds, what, last))
 
 
+def orders_on(server):
+    return [m["input"]["payload"]["order"] for m in server.messages("hq-seen")
+            if isinstance((m.get("input") or {}).get("payload"), dict)]
+
+
 def status(server):
     for s in server.api("GET", "/services/status"):
         if s.get("type") == "bridge-pairing" or "bridge" in json.dumps(s):
@@ -272,6 +277,7 @@ def main():
         steps.append("call: answered through Bridge In's reply connector")
 
         # 5. offline: hq down, three sends wait, hq back, all three arrive once
+        before = orders_on(hq)  # a node's recent messages start afresh with a restart
         hq.stop()
         time.sleep(3)
         for i in (2, 3, 4):
@@ -289,11 +295,9 @@ def main():
         steps.append("offline, error: failed at once in words")
         time.sleep(2)
         hq.start()
-        got = wait("the three waiting orders on hq", arrived(4), 120)
+        wait("the three waiting orders on hq", lambda: len(orders_on(hq)) >= 3 or None, 120)
         time.sleep(10)  # anything sent twice, dropped or failed would have arrived by now
-        got = hq.messages("hq-seen")
-        orders = sorted(m["input"]["payload"]["order"] for m in got
-                        if isinstance((m.get("input") or {}).get("payload"), dict))
+        orders = sorted(before + orders_on(hq))
         assert orders == [1, 2, 3, 4], "orders on hq (want [1, 2, 3, 4]): %s" % orders
         say("offline: orders on hq after its restart: %s" % orders)
         steps.append("offline, wait: 3 sends waited while hq was down, arrived once each after its"
