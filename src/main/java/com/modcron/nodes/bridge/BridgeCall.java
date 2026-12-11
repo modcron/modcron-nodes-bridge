@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.bridge;
+
+import com.modcron.node.ControlAction;
+import com.modcron.node.DraftView;
+import com.modcron.node.Field;
+import com.modcron.node.FieldKind;
+import com.modcron.node.Message;
+import com.modcron.node.NodeHost;
+import com.modcron.node.NodeType;
+import com.modcron.node.Outputs;
+import com.modcron.node.ProcessNode;
+import com.modcron.node.Problem;
+import java.time.Duration;
+import java.util.List;
+
+/** Bridge Out: sends to a name the other side takes; no answer. */
+@NodeType(
+    id = "bridge-call",
+    name = "Bridge Call",
+    category = "general",
+    icon = "arrows-right-left",
+    outputs = {"out"},
+    oneWorker = true,
+    description =
+        "Sends the message to a name the other side of a Bridge pairing answers, and sends the"
+            + " answer out of 'out' as the next step of this message. A call not acknowledged"
+            + " within the time limit is withdrawn, never delivered late. Until its answer comes"
+            + " the message stays in this node's inbox, counted and visible. While the other side"
+            + " is offline it leaves by the error output (or waits, or is dropped, as chosen). So"
+            + " HTTP In, Bridge Call and HTTP In's reply connector are one straight line, with the"
+            + " work done on the other side.")
+public class BridgeCall implements ProcessNode<BridgeCall.Config> {
+
+  /**
+   * Bridge Out's configuration.
+   *
+   * @param pairing the pairing
+   * @param to the name on the other side
+   * @param whenOffline wait, drop or error
+   * @param sendHistory whether the hops so far go with the message
+   * @param timeLimit how long to wait for the answer
+   */
+  public record Config(
+      @Field(label = "Pairing", kind = FieldKind.SERVICE, serviceType = "bridge-pairing",
+              required = true, help = "The Bridge pairing to send on.")
+          String pairing,
+      @Field(label = "To", kind = FieldKind.SELECT, optionsFrom = "service",
+              optionsDependOn = {"pairing"}, required = true,
+              help = "The name on the other side, from what it offers (the last list it gave"
+                  + " while it is offline).")
+          String to,
+      @Field(label = "When the other side is offline", kind = FieldKind.SELECT,
+              options = {"wait", "drop", "error"}, defaultValue = "\"error\"",
+              help = "Wait: the message stays in the inbox until the other side is back. Drop:"
+                  + " it is dropped, and counted. Error: it leaves by the error output.")
+          String whenOffline,
+      @Field(label = "Send the history", kind = FieldKind.BOOLEAN, defaultValue = "true",
+              help = "The places the message has been go with it, so the other side's history"
+                  + " shows the whole way.")
+          Boolean sendHistory,
+      @Field(label = "Time limit", kind = FieldKind.DURATION, defaultValue = "\"30s\"",
+              help = "How long to wait for the answer. A call not acknowledged by then is"
+                  + " withdrawn, never delivered late; one taken but not answered leaves by the"
+                  + " error output.")
+          Duration timeLimit) {
+
+    Sender.Setup setup() {
+      return new Sender.Setup(pairing, to, Sender.WhenOffline.of(whenOffline,
+          Sender.WhenOffline.ERROR), sendHistory == null || sendHistory,
+          timeLimit == null || timeLimit.isZero() || timeLimit.isNegative()
+              ? DEFAULT_TIME_LIMIT : timeLimit);
+    }
+  }
+
+  static final Duration DEFAULT_TIME_LIMIT = Duration.ofSeconds(30);
+
+  private volatile NodeHost<Config> host;
+
+  @Override
+  public void start(NodeHost<Config> host) {
+    this.host = host;
+  }
+
+  @Override
+  public Outputs onMessage(Message in, NodeHost<Config> host) throws Exception {
+    return Sender.handle(in, host, host.config().setup());
+  }
+
+  @Override
+  public List<Problem> validate(Config config, DraftView draft) {
+    return Problems.call(config.pairing(), config.to(), config.whenOffline(), config.timeLimit());
+  }
+
+  /** Makes a pairing code for this node's pairing; the node log shows it. */
+  @ControlAction(value = "make-pairing-code", label = "Make pairing code",
+      description = "Makes a pairing code, valid 10 minutes, shown in the node log.")
+  public void makePairingCode() {
+    NodeHost<Config> h = host;
+    PairingActions.makeCode(h, h == null ? null : h.config().pairing());
+  }
+
+  /** Ends this node's pairing. */
+  @ControlAction(value = "unpair", label = "Unpair",
+      description = "Drops the pairing's keys and its connection; pair again with a new code.")
+  public void unpair() {
+    NodeHost<Config> h = host;
+    PairingActions.unpair(h, h == null ? null : h.config().pairing());
+  }
+}
