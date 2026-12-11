@@ -703,7 +703,7 @@ public final class StandInServer implements AutoCloseable {
       Set<String> tags = new LinkedHashSet<>();
       arrival.tags().forEach((k, v) -> tags.add(v.isEmpty() ? k : k + "=" + v));
       StandInMessage message = new StandInMessage(newId("m"), null, arrival.traceId(),
-          arrival.payload(), tags, Math.clamp(5L - arrival.priority(), 0, 9), attachments, null,
+          arrival.payload(), tags, Math.clamp(arrival.priority(), 0, 9), attachments, null,
           history, null, 0).withHop(new Hop(taker.memberId(), taker.memberId(), "bridge-in",
               "out", now(), arrival.payload(), tags, 5, Map.of()));
       arrived.add(new Arrived(taker.memberId(), message));

@@ -54,21 +54,12 @@ final class Carrying {
   }
 
   /**
-   * {@return a priority on the wire: higher is more urgent, Modcron's default 5 is 0}
-   *
-   * @param priority Modcron's, 0 (most urgent) to 9
-   */
-  static int priorityOut(int priority) {
-    return 5 - priority;
-  }
-
-  /**
-   * {@return a priority in Modcron: 0 (most urgent) to 9}
+   * {@return a priority from the wire as Modcron keeps it: the same scale, 0 (most urgent) to 9}
    *
    * @param priority the wire's
    */
   static int priorityIn(int priority) {
-    return Math.clamp(5L - priority, 0, 9);
+    return Math.clamp(priority, 0, 9);
   }
 
   /**

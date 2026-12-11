@@ -136,7 +136,7 @@ final class Sender {
     in.attachments().values().forEach(a -> attachments.add(
         new Attached(a.name(), a.contentType(), a.asReadOnlyBuffer())));
     return new Outgoing(host.node().id(), in.id(), id, setup.to(), deadline, setup.timeLimit(),
-        in.payload(), Carrying.tagsOut(in.tags()), Carrying.priorityOut(in.priority()),
+        in.payload(), Carrying.tagsOut(in.tags()), in.priority(),
         in.traceId(), setup.sendHistory()
             ? Carrying.history(in, side.serverId(), side.serverName()) : List.of(),
         attachments);
