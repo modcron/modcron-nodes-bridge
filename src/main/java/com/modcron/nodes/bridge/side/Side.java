@@ -116,15 +116,14 @@ public final class Side implements AutoCloseable {
   private final Intake intake;
   private final Hello hello;
   private final Listener listener = new Listener();
-  private Connector connector;
+  private volatile Connector connector;
   private volatile Session current;
   private volatile Status status;
   private volatile Frame.Offers lastOffers;
   private volatile Frame.Offers ownOffers;
 
   /**
-   * Starts a side: a connecting side starts connecting; a listening side waits for {@link
-   * #accept}.
+   * Makes a side; {@link #start} starts it. A listening side then waits for {@link #accept}.
    *
    * @param host what the engine gives it
    * @param settings how it runs
@@ -135,9 +134,13 @@ public final class Side implements AutoCloseable {
     this.host = host;
     this.settings = settings;
     this.clock = clock;
+    this.keys = new PairingKeys(host.secrets(), settings.pastedCode(), clock, random);
+    if (settings.role() == Role.CONNECT && address() == null) {
+      throw new NodeError("Connecting needs the other side's address: give one, or paste a"
+          + " pairing code that has one");
+    }
     this.scheduler = Executors.newScheduledThreadPool(1, Thread.ofPlatform().daemon()
         .name("bridge-" + host.pairingName()).factory());
-    this.keys = new PairingKeys(host.secrets(), settings.pastedCode(), clock, random);
     Path data = host.data();
     this.seen = IdBook.open(data.resolve("taken.ids"), Duration.ofHours(24), clock);
     this.firstSent = IdBook.open(data.resolve("sent.ids"), Duration.ofDays(2), clock);
@@ -150,14 +153,20 @@ public final class Side implements AutoCloseable {
     this.status = new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(),
         null);
     var _ = scheduler.scheduleWithFixedDelay(this::showStatus, 1, 1, TimeUnit.SECONDS);
+  }
+
+  private URI address() {
+    return settings.address() != null ? settings.address()
+        : keys.pasted() != null ? keys.pasted().address() : null;
+  }
+
+  /**
+   * Starts the side, once it can be reached by its nodes: a connecting side starts connecting,
+   * and every Bridge Out and Bridge Call node has its handed-back messages offered again.
+   */
+  public void start() {
     if (settings.role() == Role.CONNECT) {
-      URI address = settings.address() != null ? settings.address()
-          : keys.pasted() != null ? keys.pasted().address() : null;
-      if (address == null) {
-        throw new NodeError("Connecting needs the other side's address: give one, or paste a"
-            + " pairing code that has one");
-      }
-      connector = new Connector(address, this::connecting, scheduler, new Random(),
+      connector = new Connector(address(), this::connecting, scheduler, new Random(),
           settings.firstBackoff(), Connector.MAX_BACKOFF.compareTo(settings.firstBackoff()) > 0
               ? Connector.MAX_BACKOFF : settings.firstBackoff());
       connector.start();

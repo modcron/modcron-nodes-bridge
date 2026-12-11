@@ -410,6 +410,7 @@ public final class StandInServer implements AutoCloseable {
     Side side = new Side(new Host(pairing), tuning.apply(settings.sideSettings()), clock);
     running.put(pairing, new Running(side,
         settings.roleOrDefault() == Side.Role.LISTEN ? new ListeningLink(side) : null));
+    side.start();
   }
 
   /**
