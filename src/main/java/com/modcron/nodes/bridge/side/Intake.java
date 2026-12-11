@@ -403,7 +403,7 @@ final class Intake {
           Frame.Answer answer = new Frame.Answer(UUID.randomUUID(), callId, payload, tags,
               attachments.stream().map(Attached::info).toList(), null);
           try {
-            FrameCodec.requireJsonWithinLimit(FrameCodec.encode(answer), "the answer");
+            FrameCodec.requireJsonWithinLimit(answer, "the answer");
           } catch (IllegalArgumentException e) {
             sending.submitAnswer(new Frame.Answer(UUID.randomUUID(), callId, null, null, null,
                 "too large: " + e.getMessage()), List.of());

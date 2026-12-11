@@ -243,7 +243,7 @@ public final class Side implements AutoCloseable {
       return new Outcome.Failed("no answer within the time limit: not sent, withdrawn");
     }
     try {
-      FrameCodec.requireJsonWithinLimit(FrameCodec.encode(Sending.frame(out, clock)),
+      FrameCodec.requireJsonWithinLimit(Sending.frame(out, clock),
           "the message");
     } catch (IllegalArgumentException e) {
       return new Outcome.Failed("too large: " + e.getMessage());
