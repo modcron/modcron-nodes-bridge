@@ -44,7 +44,8 @@ final class Sending implements AutoCloseable {
   private final Clock clock;
   private final ScheduledExecutorService scheduler;
   private final IdBook firstSent;
-  private final BiConsumer<Outgoing, Outcome> finished;
+  private final BiConsumer<Outgoing, Outcome> recorded;
+  private final java.util.function.Consumer<Outgoing> finished;
   private final Duration firstBusyWait;
   private final Map<String, Lane> lanes = new LinkedHashMap<>();
   private final Map<UUID, Item> items = new HashMap<>();
@@ -114,14 +115,18 @@ final class Sending implements AutoCloseable {
    * @param clock the time
    * @param scheduler for call deadlines and the busy wait
    * @param firstSent when each message was first sent, kept across a restart
-   * @param finished told the outcome of each message, once
+   * @param recorded told the outcome of each message, once, while it is let go (under this
+   *     sending's lock, so it is never both let go and not yet recorded): must be quick
+   * @param finished told afterwards, outside the lock, that a message's outcome is known
    * @param firstBusyWait the first wait after {@code busy} (protocol: 1 s)
    */
   Sending(Clock clock, ScheduledExecutorService scheduler, IdBook firstSent,
-      BiConsumer<Outgoing, Outcome> finished, Duration firstBusyWait) {
+      BiConsumer<Outgoing, Outcome> recorded, java.util.function.Consumer<Outgoing> finished,
+      Duration firstBusyWait) {
     this.clock = clock;
     this.scheduler = scheduler;
     this.firstSent = firstSent;
+    this.recorded = recorded;
     this.finished = finished;
     this.firstBusyWait = firstBusyWait;
     this.sender = Thread.ofVirtual().name("bridge-sender").start(this::sendLoop);
@@ -385,7 +390,8 @@ final class Sending implements AutoCloseable {
     if (item.out == null || outcome == null) {
       return () -> {};
     }
-    return () -> finished.accept(item.out, outcome);
+    recorded.accept(item.out, outcome);
+    return () -> finished.accept(item.out);
   }
 
   private Outcome withdrawn(Item item, String detail) {

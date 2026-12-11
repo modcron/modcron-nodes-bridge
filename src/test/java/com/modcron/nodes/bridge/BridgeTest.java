@@ -41,7 +41,11 @@ class BridgeTest {
       await(() -> toAlpha.inboxSize() == 0 && toBeta.inboxSize() == 0, Duration.ofSeconds(10),
           "inboxes empty once acknowledged");
       assertThat(toAlpha.errors()).isEmpty();
-      assertThat(s.beta.side("to-alpha").counts()).containsEntry("sent", 200L);
+      // with no cut, nothing is sent twice
+      assertThat(s.beta.side("to-alpha").counts()).containsEntry("sent", 200L)
+          .containsEntry("repeatsSkipped", 0L);
+      assertThat(s.alpha.side("to-beta").counts()).containsEntry("sent", 200L)
+          .containsEntry("repeatsSkipped", 0L);
     }
   }
 

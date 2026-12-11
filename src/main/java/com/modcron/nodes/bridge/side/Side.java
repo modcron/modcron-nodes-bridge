@@ -145,8 +145,8 @@ public final class Side implements AutoCloseable {
     this.seen = IdBook.open(data.resolve("taken.ids"), Duration.ofHours(24), clock);
     this.firstSent = IdBook.open(data.resolve("sent.ids"), Duration.ofDays(2), clock);
     this.lastOffers = readOffers(data.resolve("offers.json"));
-    this.sending = new Sending(clock, scheduler, firstSent, this::finished,
-        settings.firstBusyWait());
+    this.sending = new Sending(clock, scheduler, firstSent, this::recorded,
+        out -> host.offerAgain(out.memberId()), settings.firstBusyWait());
     this.intake = new Intake(host, seen, sending, counts, workers, settings.maxMessageBytes());
     this.hello = new Hello(Session.PROTOCOL_VERSION, Kind.SERVER, host.serverId(),
         host.serverName(), SOFTWARE, settings.maxMessageBytes(), settings.windowBytes(), null);
@@ -229,13 +229,14 @@ public final class Side implements AutoCloseable {
    * @return null when taken to send; an outcome when it cannot be sent at all
    */
   public Outcome send(Outgoing out) {
+    // held first: a message is recorded as finished before it is let go, so one let go is found
+    if (sending.holds(out.id())) {
+      return null;
+    }
     synchronized (finished) {
       if (finished.containsKey(out.id())) {
         return null;
       }
-    }
-    if (sending.holds(out.id())) {
-      return null;
     }
     if (out.isCall() && !out.deadline().isAfter(clock.instant())) {
       return new Outcome.Failed("no answer within the time limit: not sent, withdrawn");
@@ -303,7 +304,7 @@ public final class Side implements AutoCloseable {
     counts.failed.incrementAndGet();
   }
 
-  private void finished(Outgoing out, Outcome outcome) {
+  private void recorded(Outgoing out, Outcome outcome) {
     if (outcome instanceof Outcome.Failed) {
       counts.failed.incrementAndGet();
     } else {
@@ -312,7 +313,6 @@ public final class Side implements AutoCloseable {
     synchronized (finished) {
       finished.put(out.id(), new Done(out.memberId(), out.localId(), out.id(), outcome));
     }
-    host.offerAgain(out.memberId());
   }
 
   // ---- state ----
