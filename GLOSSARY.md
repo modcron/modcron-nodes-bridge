@@ -16,7 +16,21 @@ default).
 and the message's id in the sending node's inbox, so it is the same each time the node gives the message again, also
 after a restart, and the other side never takes it twice.
 
-**Stand-in engine** — The test scope's stand-in for the engine pieces of Node API 0.10 (see
-[docs/adr/0001](docs/adr/0001-engine-pieces-behind-seams-until-node-api-0-10.md)): pairings, members, inboxes with
-messages handed back and offered again, a WebSocket listener for `/bridge/<path>`. Tests only.
+**Side** (in this plugin's code) — One running pairing's logic (`side/`), free of the engine; it reaches the outside
+only through the port `SideHost` (see [docs/adr/0002](docs/adr/0002-engine-free-pairing-core-behind-ports.md)).
+
+**Engine adapter** — The thin code that binds `SideHost` and the nodes' seams to Node API 0.10: `EngineSideHost`,
+`PairingEndpoint`, `PairingLink`, `EngineDialler` and their helpers. Nothing else in the plugin names an engine
+service type.
+_Avoid_: glue (in prose), bridge (it is the product's name)
+
+**Stand-in engine** — The test scope's stand-in for the engine pieces of Node API 0.10: pairings, members, inboxes
+with messages handed back and offered again, a WebSocket listener for `/bridge/<path>`. It carries the long, cutting
+and restarting runs; the two-server proof judges where it and the engine could differ. Tests only.
 _Avoid_: mock, fake engine
+
+**Two-server proof** — `scripts/two-server-proof.py`: two real servers with the plugin jar, driven only through the
+Server API (pairing, send, call, offline under Wait, Drop and Error across a restart); both stopped in every case.
+
+**Pairing code (as kept)** — Made by Make pairing code (a Configure action) and handed to the one who asked alone, as a
+secret answer; the making side keeps only its expiry and a hash of its token, in the service's own secrets.

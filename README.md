@@ -28,9 +28,30 @@ waiting", or the words of a refusal (another protocol version, a key not paired)
 ## Build
 
 Needs Java 26 or newer and Maven, with the Modcron Node API and the bridge library (`modcron-bridge-java`, `mvn
-install`) in the local Maven repository: `mvn verify`. The proofs run on a stand-in engine until Node API 0.10 is
-released (see [docs/adr/0001](docs/adr/0001-engine-pieces-behind-seams-until-node-api-0-10.md)); the number of
-messages in the long run is `-Dbridge.messages=25000` (100,000 in all).
+install`) in the local Maven repository: `mvn verify`. The jar carries the bridge protocol, moved under the plugin's
+own package (`com.modcron.nodes.bridge.shaded.protocol`), as a server loads a plugin from its one jar.
+
+The pairing's logic is free of the engine and reaches it through one port, `SideHost` (see
+[docs/adr/0002](docs/adr/0002-engine-free-pairing-core-behind-ports.md)); `EngineSideHost` binds it to Node API 0.10.
+
+## What has been proven, and what not yet
+
+**On a stand-in engine** (`mvn verify`, 24 tests, `src/test/.../standin`): two servers bridged over real WebSockets
+through a proxy cutting at random, each restarted mid-run, 25,000 messages (100,000 with `-Dbridge.messages`): none
+lost, none twice, in order per name; half-open cuts; offline under Wait, Drop and Error; calls both ways; a 16 MiB
+attachment; a message too large refused in words; a slow receiver and a switched-off Bridge In; a newer protocol
+refused in words; a server bridged to an app on the bridge library.
+
+**On two real servers** (`scripts/two-server-proof.py <server jar> <plugin jar> <work folder>`, only the Server API):
+the listening pairing at `/bridge/<path>`; Make pairing code refused to an Operate key and answering a Configure key,
+the code in no log; pairing with the pasted code (keys pinned in the service's own secrets); a send; a call answered
+through Bridge In's reply connector; with the listening server stopped, Error failing at once in words, Drop never
+delivered, and three Wait sends delivered once each after its restart.
+
+**Not yet tried on real servers:** attachments; Bridge Status; Unpair; a pairing with an app; the connecting server
+restarted; a busy or switched-off Bridge In (backpressure); the largest-message and window settings; `wss://` and a
+listener other than the standard one; long runs and cuts. Operate does not yet show the hops a message made on the
+other server (its history view is rebuilt from the local message log); the hops travel.
 
 ## Licence
 

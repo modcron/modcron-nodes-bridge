@@ -1,6 +1,6 @@
 # 0001 The pairing runs behind seams until the engine pieces of Node API 0.10 land
 
-**Status:** Accepted, for now (until Node API 0.10 is released)
+**Status:** Superseded by [0002](0002-engine-free-pairing-core-behind-ports.md) once the 0.10 adapters were written and proven on two real servers (11 Dec)
 
 **Context:** The plugin needs engine pieces that Node API 0.10 brings: a service that keeps one outbound connection
 (a link) or takes WebSockets under a claimed prefix (`/bridge/<path>`), `NodeHost.service` to reach the running one,
