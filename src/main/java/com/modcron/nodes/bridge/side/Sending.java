@@ -191,14 +191,23 @@ final class Sending implements AutoCloseable {
    *
    * @param newSession the session
    */
-  synchronized void attach(Session newSession) {
-    session = newSession;
-    otherName = newSession.otherHello().name();
-    offers = null;
-    window = newSession.windowBytes();
-    otherMaxMessageBytes = newSession.otherHello().maxMessageBytes();
-    inFlightBytes = 0;
-    notifyAll();
+  void attach(Session newSession) {
+    List<Runnable> after = new ArrayList<>();
+    synchronized (this) {
+      if (session != null && session != newSession) {
+        // the session was replaced before its closing was told: what it had in flight goes
+        // again on the new one, ahead of newer messages
+        requeueInFlight(after);
+      }
+      session = newSession;
+      otherName = newSession.otherHello().name();
+      offers = null;
+      window = newSession.windowBytes();
+      otherMaxMessageBytes = newSession.otherHello().maxMessageBytes();
+      inFlightBytes = 0;
+      notifyAll();
+    }
+    after.forEach(Runnable::run);
   }
 
   /** {@return the largest message the other side takes, as it last said} */
@@ -219,22 +228,27 @@ final class Sending implements AutoCloseable {
       }
       session = null;
       offers = null;
-      inFlightBytes = 0;
-      for (Lane lane : lanes.values()) {
-        for (Item item : new ArrayList<>(lane.inFlight.values())) {
-          lane.inFlight.remove(item.seq);
-          item.inFlight = false;
-          if (item.withdrawing) {
-            after.add(end(item, withdrawn(item, "no word from " + otherName
-                + " before the connection closed")));
-          } else {
-            lane.waiting.put(item.seq, item);
-          }
-        }
-      }
+      requeueInFlight(after);
       notifyAll();
     }
     after.forEach(Runnable::run);
+  }
+
+  /** What was in flight waits again, in order; a call being withdrawn ends. */
+  private void requeueInFlight(List<Runnable> after) {
+    inFlightBytes = 0;
+    for (Lane lane : lanes.values()) {
+      for (Item item : new ArrayList<>(lane.inFlight.values())) {
+        lane.inFlight.remove(item.seq);
+        item.inFlight = false;
+        if (item.withdrawing) {
+          after.add(end(item, withdrawn(item, "no word from " + otherName
+              + " before the connection closed")));
+        } else {
+          lane.waiting.put(item.seq, item);
+        }
+      }
+    }
   }
 
   /**
