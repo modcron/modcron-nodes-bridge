@@ -39,7 +39,8 @@ final class StatusPayload {
    */
   static Message message(EngineSideHost.View view, Status status) {
     ObjectNode payload = payload(status);
-    Hop origin = new Hop("pairing:" + view.serviceName(), view.serviceName(), "bridge-pairing",
+    Hop origin = new Hop("pairing:" + view.serviceName(), "Bridge pairing " + view.serviceName() + ": status",
+        "bridge-pairing",
         "status", status.since(), payload, Set.of(), 5, Map.of(), null, view.serverId(),
         view.serverName());
     return view.newMessage(new Incoming(UUID.randomUUID().toString(), payload, Set.of(), 5,
