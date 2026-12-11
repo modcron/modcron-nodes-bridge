@@ -1,0 +1,793 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.bridge.standin;
+
+import com.modcron.bridge.protocol.Frame;
+import com.modcron.node.Attachment;
+import com.modcron.node.Hop;
+import com.modcron.node.Logger;
+import com.modcron.node.Message;
+import com.modcron.node.NodeError;
+import com.modcron.node.OwnSecrets;
+import com.modcron.node.ProcessNode;
+import com.modcron.node.WebSocketConnection;
+import com.modcron.node.WebSocketHandler;
+import com.modcron.nodes.bridge.BridgeCall;
+import com.modcron.nodes.bridge.BridgeIn;
+import com.modcron.nodes.bridge.BridgeOut;
+import com.modcron.nodes.bridge.BridgePairing;
+import com.modcron.nodes.bridge.BridgeStatus;
+import com.modcron.nodes.bridge.ListeningLink;
+import com.modcron.nodes.bridge.Pairings;
+import com.modcron.nodes.bridge.side.Answering;
+import com.modcron.nodes.bridge.side.Arrival;
+import com.modcron.nodes.bridge.side.Attached;
+import com.modcron.nodes.bridge.side.NotTaken;
+import com.modcron.nodes.bridge.side.Side;
+import com.modcron.nodes.bridge.side.SideHost;
+import com.modcron.nodes.bridge.side.Status;
+import com.modcron.nodes.bridge.side.Taker;
+import jakarta.websocket.CloseReason;
+import jakarta.websocket.Endpoint;
+import jakarta.websocket.EndpointConfig;
+import jakarta.websocket.MessageHandler;
+import jakarta.websocket.Session;
+import jakarta.websocket.server.ServerContainer;
+import jakarta.websocket.server.ServerEndpointConfig;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
+import org.apache.catalina.Context;
+import org.apache.catalina.startup.Tomcat;
+import org.apache.tomcat.websocket.server.WsSci;
+
+/**
+ * A stand-in for one Modcron server and one namespace, for tests, until the engine pieces of Node
+ * API 0.10 land: Bridge pairing services run as {@link Side}s with a {@link SideHost} of the
+ * agreed shapes (members, {@code newMessage(Incoming)} and a held caller for Bridge In, {@code
+ * offerAgain()}, {@code member.emit} for Bridge Status, {@code statusText}, the service's own
+ * secrets and a data folder), Bridge Out and Bridge Call run as {@link StandInNode}s with an inbox
+ * on disk, and a WebSocket listener takes {@code /bridge/<path>} as the flows listener would. It
+ * can be stopped and started again from its files.
+ */
+public final class StandInServer implements AutoCloseable {
+  /** A host that knows its stand-in server. */
+  interface OnServer {
+    StandInServer server();
+  }
+
+  /** What a Bridge In's flow does with a message that arrived. */
+  @FunctionalInterface
+  public interface Flow {
+    /**
+     * Runs the flow.
+     *
+     * @param message the message, as Bridge In emitted it
+     * @param reply the reply connector, for a call
+     * @throws Exception the flow failed
+     */
+    void run(Message message, Reply reply) throws Exception;
+  }
+
+  /** A Bridge In's reply connector. */
+  public interface Reply {
+    /**
+     * Answers the waiting call.
+     *
+     * @param answer the message that reached the reply connector
+     */
+    void answer(Message answer);
+
+    /**
+     * Answers the waiting call with an error.
+     *
+     * @param words why
+     */
+    void error(String words);
+  }
+
+  /** What a Bridge In emitted. */
+  public record Arrived(String nodeId, Message message) {}
+
+  static {
+    Pairings.use((host, pairing) -> ((OnServer) host).server().side(pairing));
+  }
+
+  private final String name;
+  private final Path dataDir;
+  private final String serverId;
+  private final Clock clock = Clock.systemUTC();
+  private final AtomicLong ids = new AtomicLong();
+  private final Map<String, BridgePairing> pairings = new LinkedHashMap<>();
+  private final Map<String, StandInNode<?>> senders = new LinkedHashMap<>();
+  private final Map<String, BridgeIn.Config> ins = new LinkedHashMap<>();
+  private final Map<String, Flow> flows = new HashMap<>();
+  private final Map<String, BridgeStatus.Config> watchers = new LinkedHashMap<>();
+  private final Map<String, Running> running = new ConcurrentHashMap<>();
+  private final List<Arrived> arrived = new CopyOnWriteArrayList<>();
+  private final List<Arrived> statuses = new CopyOnWriteArrayList<>();
+  private final List<String> logLines = new CopyOnWriteArrayList<>();
+  private final Set<String> disabled = ConcurrentHashMap.newKeySet();
+  private volatile Predicate<String> busy = n -> false;
+  private ScheduledExecutorService timers;
+  private Tomcat tomcat;
+  private int port;
+
+  /** A running pairing: its side and, when it listens, its WebSockets. */
+  private record Running(Side side, WebSocketHandler listening) {}
+
+  /**
+   * Makes a stand-in server with its data in a folder (kept across {@link #stop} and {@link
+   * #start}).
+   *
+   * @param name its name
+   * @param dataDir its data folder
+   * @throws IOException if the folder cannot be used
+   */
+  public StandInServer(String name, Path dataDir) throws IOException {
+    this.name = name;
+    this.dataDir = dataDir;
+    Files.createDirectories(dataDir);
+    Path idFile = dataDir.resolve("server-id");
+    if (!Files.exists(idFile)) {
+      Files.writeString(idFile, UUID.randomUUID().toString());
+    }
+    this.serverId = Files.readString(idFile, StandardCharsets.UTF_8).strip();
+  }
+
+  /** {@return its name} */
+  public String name() {
+    return name;
+  }
+
+  /** {@return its id} */
+  public String serverId() {
+    return serverId;
+  }
+
+  Path dataDir() {
+    return dataDir;
+  }
+
+  Instant now() {
+    return clock.instant();
+  }
+
+  String newId(String prefix) {
+    return prefix + "-" + serverId.substring(0, 8) + "-" + ids.incrementAndGet() + "-"
+        + System.nanoTime();
+  }
+
+  Logger log(String who) {
+    return new Logger() {
+      @Override
+      public void debug(String message) {
+        // not kept
+      }
+
+      @Override
+      public void info(String message) {
+        logLines.add(who + " info: " + message);
+      }
+
+      @Override
+      public void warn(String message) {
+        logLines.add(who + " warn: " + message);
+      }
+
+      @Override
+      public void error(String message, Throwable cause) {
+        logLines.add(who + " error: " + message + (cause == null ? "" : ": " + cause));
+      }
+    };
+  }
+
+  /** {@return the log lines so far} */
+  public List<String> logLines() {
+    return logLines;
+  }
+
+  // ---- the configuration ----
+
+  /**
+   * Sets up a Bridge pairing service.
+   *
+   * @param pairing its name
+   * @param settings its settings
+   */
+  public void pairing(String pairing, BridgePairing settings) {
+    pairings.put(pairing, settings);
+  }
+
+  /**
+   * Sets up a Bridge Out node.
+   *
+   * @param id its id
+   * @param config its config
+   * @return the node
+   */
+  public StandInNode<BridgeOut.Config> out(String id, BridgeOut.Config config) {
+    return sender(id, "bridge-out", new BridgeOut(), config);
+  }
+
+  /**
+   * Sets up a Bridge Call node.
+   *
+   * @param id its id
+   * @param config its config
+   * @return the node
+   */
+  public StandInNode<BridgeCall.Config> call(String id, BridgeCall.Config config) {
+    return sender(id, "bridge-call", new BridgeCall(), config);
+  }
+
+  private <C extends Record> StandInNode<C> sender(String id, String type, ProcessNode<C> node,
+      C config) {
+    StandInNode<C> n = new StandInNode<>(this, id, type, node, config,
+        dataDir.resolve("inboxes").resolve(id));
+    senders.put(id, n);
+    return n;
+  }
+
+  /**
+   * {@return a Bridge Out or Bridge Call node}
+   *
+   * @param id its id
+   */
+  public StandInNode<?> node(String id) {
+    return senders.get(id);
+  }
+
+  /**
+   * Sets up a Bridge In node and its flow.
+   *
+   * @param id its id
+   * @param config its config
+   * @param flow what its flow does
+   */
+  public void in(String id, BridgeIn.Config config, Flow flow) {
+    ins.put(id, config);
+    flows.put(id, flow);
+  }
+
+  /**
+   * Sets up a Bridge Status node.
+   *
+   * @param id its id
+   * @param config its config
+   */
+  public void status(String id, BridgeStatus.Config config) {
+    watchers.put(id, config);
+  }
+
+  /**
+   * Disables or enables a node.
+   *
+   * @param id the node
+   * @param off true to disable
+   */
+  public void disable(String id, boolean off) {
+    if (off) {
+      disabled.add(id);
+    } else {
+      disabled.remove(id);
+    }
+  }
+
+  /**
+   * Makes Bridge Ins busy (their flows backed up) while a test says so.
+   *
+   * @param whichNames true for a name whose Bridge In is busy now
+   */
+  public void busy(Predicate<String> whichNames) {
+    busy = whichNames;
+  }
+
+  /** {@return what Bridge Ins emitted, in order} */
+  public List<Arrived> arrived() {
+    return arrived;
+  }
+
+  /** {@return what Bridge Status nodes emitted, in order} */
+  public List<Arrived> statuses() {
+    return statuses;
+  }
+
+  /**
+   * {@return the running side of a pairing}
+   *
+   * @param pairing its name
+   * @throws NodeError when it does not run
+   */
+  public Side side(String pairing) throws NodeError {
+    Running r = running.get(pairing);
+    if (r == null) {
+      throw new NodeError("The pairing '" + pairing + "' is not running");
+    }
+    return r.side();
+  }
+
+  /**
+   * {@return a pairing's status line}
+   *
+   * @param pairing its name
+   */
+  public String statusText(String pairing) {
+    return texts.get(pairing);
+  }
+
+  private final Map<String, String> texts = new ConcurrentHashMap<>();
+
+  /** {@return the port of its flows listener} */
+  public int port() {
+    return port;
+  }
+
+  /**
+   * {@return the address of a listening pairing on this server}
+   *
+   * @param path its path
+   */
+  public String address(String path) {
+    return "ws://127.0.0.1:" + port + "/bridge/" + path;
+  }
+
+  // ---- running ----
+
+  /**
+   * Starts the listener, then the pairings, then the nodes.
+   *
+   * @throws Exception if something does not start
+   */
+  public void start() throws Exception {
+    timers = Executors.newSingleThreadScheduledExecutor();
+    startListener();
+    for (String pairing : pairings.keySet()) {
+      startPairing(pairing);
+    }
+    for (StandInNode<?> node : senders.values()) {
+      node.start();
+    }
+    for (Running r : running.values()) {
+      r.side().membersChanged();
+    }
+  }
+
+  /**
+   * Starts (or starts again) one pairing, with its settings now.
+   *
+   * @param pairing its name
+   * @throws NodeError if it does not start
+   */
+  public void startPairing(String pairing) throws NodeError {
+    BridgePairing settings = pairings.get(pairing);
+    Side side = new Side(new Host(pairing), settings.sideSettings(), clock);
+    running.put(pairing, new Running(side,
+        settings.roleOrDefault() == Side.Role.LISTEN ? new ListeningLink(side) : null));
+  }
+
+  /**
+   * Stops one pairing.
+   *
+   * @param pairing its name
+   */
+  public void stopPairing(String pairing) {
+    Running r = running.remove(pairing);
+    if (r != null) {
+      r.side().close();
+    }
+  }
+
+  /**
+   * Changes a pairing's settings and restarts it, as a deploy does.
+   *
+   * @param pairing its name
+   * @param settings the new settings
+   * @throws NodeError if it does not start
+   */
+  public void redeployPairing(String pairing, BridgePairing settings) throws NodeError {
+    stopPairing(pairing);
+    pairings.put(pairing, settings);
+    startPairing(pairing);
+    running.get(pairing).side().membersChanged();
+  }
+
+  /** Stops the nodes, the pairings and the listener; everything kept stays on disk. */
+  public void stop() {
+    for (StandInNode<?> node : senders.values()) {
+      node.close();
+    }
+    for (String pairing : List.copyOf(running.keySet())) {
+      stopPairing(pairing);
+    }
+    try {
+      if (tomcat != null) {
+        tomcat.stop();
+        tomcat.destroy();
+        tomcat = null;
+      }
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+    if (timers != null) {
+      timers.shutdownNow();
+    }
+  }
+
+  @Override
+  public void close() {
+    stop();
+  }
+
+  private void startListener() throws Exception {
+    tomcat = new Tomcat();
+    Path base = dataDir.resolve("tomcat");
+    Files.createDirectories(base);
+    tomcat.setBaseDir(base.toString());
+    tomcat.setPort(port);
+    tomcat.getConnector().setProperty("address", "127.0.0.1");
+    Context context = tomcat.addContext("", base.toString());
+    // the WebSocket filter runs only for a request some servlet would take
+    Tomcat.addServlet(context, "none", new jakarta.servlet.http.HttpServlet() {
+      private static final long serialVersionUID = 1L;
+    }).addMapping("/");
+    context.addServletContainerInitializer(new WsSci(), null);
+    context.addServletContainerInitializer((classes, servletContext) ->
+        servletContext.addListener(new jakarta.servlet.ServletContextListener() {
+          @Override
+          public void contextInitialized(jakarta.servlet.ServletContextEvent event) {
+            ServerContainer container = (ServerContainer) event.getServletContext()
+                .getAttribute(ServerContainer.class.getName());
+            try {
+              container.addEndpoint(ServerEndpointConfig.Builder.create(Socket.class,
+                  "/bridge/{path}").configurator(new ServerEndpointConfig.Configurator() {
+                    @Override
+                    public <T> T getEndpointInstance(Class<T> type) {
+                      return type.cast(new Socket(StandInServer.this));
+                    }
+                  }).build());
+            } catch (jakarta.websocket.DeploymentException e) {
+              throw new IllegalStateException(e);
+            }
+          }
+        }), null);
+    tomcat.start();
+    port = tomcat.getConnector().getLocalPort();
+  }
+
+  /** The WebSocket endpoint at /bridge/{path}: hands the connection to the pairing's side. */
+  public static final class Socket extends Endpoint {
+    private final StandInServer server;
+
+    Socket(StandInServer server) {
+      this.server = server;
+    }
+
+    @Override
+    public void onOpen(Session session, EndpointConfig config) {
+      String path = session.getPathParameters().get("path");
+      WebSocketHandler handler = server.listening(path);
+      if (handler == null) {
+        try {
+          session.close(new CloseReason(CloseReason.CloseCodes.CANNOT_ACCEPT,
+              "no pairing listens at /bridge/" + path));
+        } catch (IOException e) {
+          // gone already
+        }
+        return;
+      }
+      session.setMaxBinaryMessageBufferSize(70_000);
+      Connection connection = new Connection(session, path);
+      session.getUserProperties().put("connection", connection);
+      session.addMessageHandler(ByteBuffer.class, (MessageHandler.Whole<ByteBuffer>) data -> {
+        byte[] bytes = new byte[data.remaining()];
+        data.get(bytes);
+        handler.binary(connection, bytes);
+      });
+      handler.opened(connection);
+      connection.handler = handler;
+    }
+
+    @Override
+    public void onClose(Session session, CloseReason reason) {
+      Connection connection = (Connection) session.getUserProperties().get("connection");
+      if (connection != null && connection.handler != null) {
+        connection.handler.closed(connection, reason.getCloseCode().getCode(),
+            reason.getReasonPhrase());
+      }
+    }
+
+    @Override
+    public void onError(Session session, Throwable error) {
+      // onClose follows
+    }
+  }
+
+  /** A WebSocket connection as Node API's handlers see one. */
+  private static final class Connection implements WebSocketConnection {
+    private final Session session;
+    private final String path;
+    volatile WebSocketHandler handler;
+
+    Connection(Session session, String path) {
+      this.session = session;
+      this.path = path;
+    }
+
+    @Override
+    public String id() {
+      return session.getId();
+    }
+
+    @Override
+    public String path() {
+      return path;
+    }
+
+    @Override
+    public Map<String, String> query() {
+      return Map.of();
+    }
+
+    @Override
+    public Map<String, List<String>> headers() {
+      return Map.of();
+    }
+
+    @Override
+    public boolean isOpen() {
+      return session.isOpen();
+    }
+
+    @Override
+    public boolean send(String text) {
+      return false;
+    }
+
+    @Override
+    public synchronized boolean send(byte[] data) {
+      try {
+        session.getBasicRemote().sendBinary(ByteBuffer.wrap(data));
+        return true;
+      } catch (IOException | RuntimeException e) {
+        return false;
+      }
+    }
+
+    @Override
+    public void close() {
+      close(1000, "");
+    }
+
+    @Override
+    public void close(int code, String reason) {
+      try {
+        session.close(new CloseReason(CloseReason.CloseCodes.getCloseCode(code),
+            WebSocketConnection.closeReason(code, reason)));
+      } catch (IOException | RuntimeException e) {
+        // gone already
+      }
+    }
+  }
+
+  WebSocketHandler listening(String path) {
+    for (Map.Entry<String, Running> e : running.entrySet()) {
+      BridgePairing settings = pairings.get(e.getKey());
+      if (e.getValue().listening() != null && path.equals(settings.path())) {
+        return e.getValue().listening();
+      }
+    }
+    return null;
+  }
+
+  /** Cuts every bridge connection of this server at once, as a network failure would. */
+  public void cutConnections() {
+    for (Running r : running.values()) {
+      r.side().cut();
+    }
+  }
+
+  // ---- what the engine gives a pairing ----
+
+  private final class Host implements SideHost {
+    private final String pairing;
+    private final OwnSecrets secrets;
+
+    Host(String pairing) {
+      this.pairing = pairing;
+      this.secrets = new FileSecrets(dataDir.resolve("secrets").resolve(pairing + ".json"));
+    }
+
+    @Override
+    public String serverId() {
+      return serverId;
+    }
+
+    @Override
+    public String serverName() {
+      return name;
+    }
+
+    @Override
+    public String pairingName() {
+      return pairing;
+    }
+
+    @Override
+    public List<Taker> takers() {
+      List<Taker> takers = new ArrayList<>();
+      ins.forEach((id, config) -> {
+        if (pairing.equals(config.pairing())) {
+          takers.add(new Taker(id, config.name(), config.description(), config.example(),
+              !disabled.contains(id)));
+        }
+      });
+      return takers;
+    }
+
+    @Override
+    public void hand(Taker taker, Arrival arrival, Duration deadline, Answering answering)
+        throws NotTaken {
+      if (busy.test(taker.name())) {
+        throw new NotTaken(Frame.Result.BUSY, "the flow of '" + taker.name() + "' is backed up");
+      }
+      // newMessage(Incoming): a new local id, the same trace, the hops it made, then its own hop
+      List<Hop> history = new ArrayList<>();
+      for (Frame.Hop hop : arrival.history()) {
+        history.add(new Hop(hop.id() + "/" + hop.node(), hop.node(), "far", "", hop.at(), null,
+            Set.of(), 5, Map.of()));
+      }
+      Map<String, Attachment> attachments = new LinkedHashMap<>();
+      for (Attached a : arrival.attachments()) {
+        byte[] bytes = new byte[Math.toIntExact(a.size())];
+        a.data().get(bytes);
+        attachments.put(a.name(), new BytesAttachment(a.name(), a.contentType(), bytes));
+      }
+      Set<String> tags = new LinkedHashSet<>();
+      arrival.tags().forEach((k, v) -> tags.add(v.isEmpty() ? k : k + "=" + v));
+      StandInMessage message = new StandInMessage(newId("m"), null, arrival.traceId(),
+          arrival.payload(), tags, Math.clamp(5L - arrival.priority(), 0, 9), attachments, null,
+          history, null, 0).withHop(new Hop(taker.memberId(), taker.memberId(), "bridge-in",
+              "out", now(), arrival.payload(), tags, 5, Map.of()));
+      arrived.add(new Arrived(taker.memberId(), message));
+      Flow flow = flows.get(taker.memberId());
+      Reply reply = reply(answering, deadline);
+      Thread.ofVirtual().start(() -> {
+        try {
+          flow.run(message, reply);
+        } catch (Exception e) {
+          reply.error("the flow failed: " + e.getMessage());
+        }
+      });
+    }
+
+    private Reply reply(Answering answering, Duration deadline) {
+      if (answering == null) {
+        return new Reply() {
+          @Override
+          public void answer(Message answer) {
+            // a send: nobody waits
+          }
+
+          @Override
+          public void error(String words) {
+            // a send: nobody waits
+          }
+        };
+      }
+      var _ = timers.schedule(() -> answering.error("no answer within the caller's time"),
+          deadline.toNanos(), TimeUnit.NANOSECONDS);
+      return new Reply() {
+        @Override
+        public void answer(Message answer) {
+          List<Attached> attachments = new ArrayList<>();
+          answer.attachments().values().forEach(a -> attachments.add(new Attached(a.name(),
+              a.contentType(), a.asReadOnlyBuffer())));
+          Map<String, String> tags = new LinkedHashMap<>();
+          answer.tags().forEach(t -> tags.put(t, ""));
+          answering.answer(answer.payload(), tags, attachments);
+        }
+
+        @Override
+        public void error(String words) {
+          answering.error(words);
+        }
+      };
+    }
+
+    @Override
+    public void offerAgain(String memberId) {
+      StandInNode<?> node = senders.get(memberId);
+      if (node != null) {
+        node.offerAgain();
+      }
+    }
+
+    @Override
+    public List<String> senders() {
+      List<String> list = new ArrayList<>();
+      senders.forEach((id, node) -> {
+        Object config = node.config();
+        String p = config instanceof BridgeOut.Config o ? o.pairing()
+            : ((BridgeCall.Config) config).pairing();
+        if (pairing.equals(p)) {
+          list.add(id);
+        }
+      });
+      return list;
+    }
+
+    @Override
+    public List<String> watchers() {
+      List<String> list = new ArrayList<>();
+      watchers.forEach((id, config) -> {
+        if (pairing.equals(config.pairing())) {
+          list.add(id);
+        }
+      });
+      return list;
+    }
+
+    @Override
+    public void emitStatus(String memberId, Status status) {
+      var payload = tools.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+      payload.put("pairing", status.pairing());
+      payload.put("state", status.state().word());
+      if (status.otherSide() != null) {
+        payload.putObject("otherSide").put("kind", status.otherSide().kind())
+            .put("name", status.otherSide().name()).put("id", status.otherSide().id());
+      }
+      payload.put("since", status.since().toString());
+      if (status.reason() != null) {
+        payload.put("reason", status.reason());
+      }
+      statuses.add(new Arrived(memberId, new StandInMessage(newId("m"), null, newId("t"),
+          payload, Set.of(), 5, Map.of(), null, List.of(), null, 0)));
+    }
+
+    @Override
+    public void statusText(String text) {
+      texts.put(pairing, text);
+    }
+
+    @Override
+    public OwnSecrets secrets() {
+      return secrets;
+    }
+
+    @Override
+    public Path data() {
+      Path folder = dataDir.resolve("pairings").resolve(pairing);
+      try {
+        Files.createDirectories(folder);
+      } catch (IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
+      return folder;
+    }
+
+    @Override
+    public Logger log() {
+      return StandInServer.this.log("pairing " + pairing);
+    }
+  }
+}
