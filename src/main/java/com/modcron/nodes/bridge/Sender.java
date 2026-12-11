@@ -114,7 +114,15 @@ final class Sender {
         }
         Message other = host.take(waiting.id());
         if (other != null) {
-          result = give(result, other, host, side, id(side, other.id()), setup);
+          try {
+            result = give(result, other, host, side, id(side, other.id()), setup);
+          } catch (RuntimeException e) {
+            // taken, so never dropped by a failure here: back as not yet, and swept again
+            sweep.set(true);
+            host.log().warn("Message " + other.id() + " could not be given to the pairing now: "
+                + e.getMessage());
+            result = result.andNotYet(other, null);
+          }
         }
       }
     }
