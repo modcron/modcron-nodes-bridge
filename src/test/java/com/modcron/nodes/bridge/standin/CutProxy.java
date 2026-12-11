@@ -16,6 +16,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * connections it carries in three ways: both ends see the cut; only the connecting end sees it
  * (the listening end's socket stays open and silent); only the listening end sees it. A side that
  * does not see a cut finds out by its liveness check, or when a newer connection replaces it.
+ * It can also damage what it carries: flip bytes in the next stretch, cut a stretch off part way
+ * (then close), or pass bytes on a few at a time for a while (a slow writer).
  */
 public final class CutProxy implements AutoCloseable {
   /** Who sees a cut. */
@@ -28,6 +30,20 @@ public final class CutProxy implements AutoCloseable {
     LISTENING_ONLY
   }
 
+  /** Damage done to the next stretch of bytes going one way. */
+  public enum Fault {
+    /** A few bytes in the middle of it are flipped. */
+    DAMAGE,
+    /** Only its first half goes on; then both ends are closed. */
+    CUT_OFF
+  }
+
+  private final java.util.concurrent.atomic.AtomicReference<Fault> towardsListening =
+      new java.util.concurrent.atomic.AtomicReference<>();
+  private final java.util.concurrent.atomic.AtomicReference<Fault> towardsConnecting =
+      new java.util.concurrent.atomic.AtomicReference<>();
+  private volatile long trickleUntilNanos;
+  private volatile boolean trickleTowardsListening;
   private final ServerSocket server;
   private final int targetPort;
   private final List<Pair> pairs = new CopyOnWriteArrayList<>();
@@ -75,8 +91,8 @@ public final class CutProxy implements AutoCloseable {
         }
         Pair pair = new Pair(in, out);
         pairs.add(pair);
-        pump(pair, in.getInputStream(), out.getOutputStream());
-        pump(pair, out.getInputStream(), in.getOutputStream());
+        pump(pair, in.getInputStream(), out.getOutputStream(), true);
+        pump(pair, out.getInputStream(), in.getOutputStream(), false);
       } catch (IOException e) {
         if (closed) {
           return;
@@ -85,7 +101,7 @@ public final class CutProxy implements AutoCloseable {
     }
   }
 
-  private void pump(Pair pair, InputStream from, OutputStream to) {
+  private void pump(Pair pair, InputStream from, OutputStream to, boolean towardsTheListening) {
     Thread.ofVirtual().start(() -> {
       byte[] buffer = new byte[65536];
       try {
@@ -94,11 +110,33 @@ public final class CutProxy implements AutoCloseable {
           if (pair.silent) {
             continue; // swallowed: the far end hears nothing
           }
-          to.write(buffer, 0, n);
-          to.flush();
+          Fault fault = (towardsTheListening ? towardsListening : towardsConnecting).getAndSet(null);
+          if (fault == Fault.CUT_OFF) {
+            to.write(buffer, 0, Math.max(1, n / 2));
+            to.flush();
+            break; // and both ends are closed below
+          }
+          if (fault == Fault.DAMAGE) {
+            for (int i = n / 2; i < Math.min(n, n / 2 + 4); i++) {
+              buffer[i] ^= 0x5A;
+            }
+          }
+          if (System.nanoTime() < trickleUntilNanos
+              && trickleTowardsListening == towardsTheListening) {
+            for (int i = 0; i < n; i += 64) {
+              to.write(buffer, i, Math.min(64, n - i));
+              to.flush();
+              Thread.sleep(20);
+            }
+          } else {
+            to.write(buffer, 0, n);
+            to.flush();
+          }
         }
       } catch (IOException e) {
         // cut
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
       }
       if (!pair.silent) {
         closeQuietly(pair.connecting);
@@ -106,6 +144,27 @@ public final class CutProxy implements AutoCloseable {
         pairs.remove(pair);
       }
     });
+  }
+
+  /**
+   * Damages the next stretch of bytes going one way, on whichever connection carries it first.
+   *
+   * @param fault what is done to it
+   * @param towardsTheListening true for the bytes the connecting side sends
+   */
+  public void next(Fault fault, boolean towardsTheListening) {
+    (towardsTheListening ? towardsListening : towardsConnecting).set(fault);
+  }
+
+  /**
+   * Passes the bytes going one way on 64 at a time, every 20 ms (3.2 KB/s), for a while.
+   *
+   * @param towardsTheListening true for the bytes the connecting side sends
+   * @param forHowLong how long
+   */
+  public void trickle(boolean towardsTheListening, java.time.Duration forHowLong) {
+    trickleTowardsListening = towardsTheListening;
+    trickleUntilNanos = System.nanoTime() + forHowLong.toNanos();
   }
 
   /**

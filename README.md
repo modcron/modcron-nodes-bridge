@@ -36,9 +36,9 @@ The pairing's logic is free of the engine and reaches it through one port, `Side
 
 ## What has been proven, and what not yet
 
-**On a stand-in engine** (`mvn verify`, 24 tests, `src/test/.../standin`): two servers bridged over real WebSockets
+**On a stand-in engine** (`mvn verify`, 30 tests, `src/test/.../standin`): two servers bridged over real WebSockets
 through a proxy cutting at random, each restarted mid-run, 25,000 messages (100,000 with `-Dbridge.messages`): none
-lost, none twice, in order per name; half-open cuts; offline under Wait, Drop and Error; calls both ways; a 16 MiB
+lost, none twice, in order per name; half-open cuts; damaged and cut-off frames and a slow writer (each ending the link in words or holding it back, none lost, none twice); offline under Wait, Drop and Error; calls both ways; a 16 MiB
 attachment; a message too large refused in words; a slow receiver and a switched-off Bridge In; a newer protocol
 refused in words; a server bridged to an app on the bridge library.
 

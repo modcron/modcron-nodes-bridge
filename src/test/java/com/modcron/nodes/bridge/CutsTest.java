@@ -6,6 +6,7 @@ import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.bridge.protocol.session.Timing;
+import com.modcron.node.Message;
 import com.modcron.nodes.bridge.standin.CutProxy;
 import com.modcron.nodes.bridge.standin.StandInNode;
 import com.modcron.nodes.bridge.standin.StandInServer;
@@ -25,8 +26,9 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Cuts where only one side notices (a half-open connection), with the reconnect before, at about
- * the same moment as, and after the other side's liveness time-out; and calls both ways through
- * random cuts.
+ * the same moment as, and after the other side's liveness time-out; calls both ways through random
+ * cuts; damaged and cut-off frames, and a slow writer, each ending the link in words (or holding it
+ * back) and losing and repeating nothing.
  */
 class CutsTest {
   static final Timing FAST = new Timing(Duration.ofMillis(200), Duration.ofMillis(800));
@@ -124,6 +126,82 @@ class CutsTest {
       ReliabilityTest.sleep(1000);
       check(doubling, s.alpha, calls, 2);
       check(tripling, s.beta, calls, 3);
+    }
+  }
+
+  @ParameterizedTest(name = "{0} towards the listening side: {1}")
+  @CsvSource({"DAMAGE, true", "DAMAGE, false", "CUT_OFF, true", "CUT_OFF, false"})
+  void damagedOrCutOffFramesEndTheLinkInWordsAndLoseNothing(CutProxy.Fault fault,
+      boolean towardsListening) throws Exception {
+    int events = 300;
+    try (TwoServers s = new TwoServers(dir)) {
+      tune(s, Duration.ofMillis(50));
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.beta.in("b-in", new BridgeIn.Config("to-alpha", "invoices", null, null), (m, r) -> {});
+      s.alpha.status("a-status", new BridgeStatus.Config("to-beta"));
+      s.beta.status("b-status", new BridgeStatus.Config("to-alpha"));
+      StandInNode<?> toAlpha = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders",
+          null, null));
+      StandInNode<?> toBeta = s.alpha.out("a-out", new BridgeOut.Config("to-beta", "invoices",
+          null, null));
+      s.pairAndStart(true);
+
+      Thread producer = Thread.ofVirtual().start(() -> {
+        for (int i = 0; i < events; i++) {
+          toAlpha.send(json("{\"n\": " + i + "}"));
+          toBeta.send(json("{\"n\": " + i + "}"));
+          ReliabilityTest.sleep(10);
+        }
+      });
+      Thread faulter = Thread.ofVirtual().start(() -> {
+        for (int f = 0; f < 3; f++) {
+          ReliabilityTest.sleep(f == 0 ? 300 : 1000);
+          s.proxy.next(fault, towardsListening);
+        }
+      });
+      faulter.join();
+      producer.join();
+      await(() -> s.alpha.arrived().size() >= events && s.beta.arrived().size() >= events,
+          Duration.ofSeconds(60), "all events both ways");
+      ReliabilityTest.sleep(1000);
+      assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(events));
+      assertThat(BridgeTest.numbers(s.beta.arrived())).isEqualTo(BridgeTest.range(events));
+      List<Message> downs = java.util.stream.Stream.concat(s.alpha.statuses().stream(),
+              s.beta.statuses().stream()).map(StandInServer.Arrived::message)
+          .filter(m -> BridgeTest.state(m).equals("down")).toList();
+      assertThat(downs).as("the link ended").isNotEmpty();
+      assertThat(downs).as("in words").allMatch(m -> !m.payload().path("reason").asString("")
+          .isBlank());
+      await(() -> s.beta.statusText("to-alpha").startsWith("Up"), Duration.ofSeconds(10),
+          "up again");
+    }
+  }
+
+  @ParameterizedTest(name = "a slow writer towards the listening side: {0}")
+  @CsvSource({"true", "false"})
+  void aSlowWriterHoldsTheLinkBackAndLosesNothing(boolean towardsListening) throws Exception {
+    int events = 200;
+    try (TwoServers s = new TwoServers(dir)) {
+      tune(s, Duration.ofMillis(50));
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.beta.status("b-status", new BridgeStatus.Config("to-alpha"));
+      StandInNode<?> toAlpha = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders",
+          null, null));
+      s.pairAndStart(true);
+      s.proxy.trickle(towardsListening, Duration.ofSeconds(3));
+      for (int i = 0; i < events; i++) {
+        toAlpha.send(json("{\"n\": " + i + "}"));
+        ReliabilityTest.sleep(10);
+      }
+      await(() -> s.alpha.arrived().size() >= events, Duration.ofSeconds(60), "all events");
+      ReliabilityTest.sleep(1000);
+      assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(events));
+      // held back, or ended by the liveness check and resumed: any end is in words
+      assertThat(s.beta.statuses()).map(StandInServer.Arrived::message)
+          .filteredOn(m -> BridgeTest.state(m).equals("down"))
+          .allMatch(m -> !m.payload().path("reason").asString("").isBlank());
+      await(() -> s.beta.statusText("to-alpha").startsWith("Up"), Duration.ofSeconds(10),
+          "up again");
     }
   }
 
