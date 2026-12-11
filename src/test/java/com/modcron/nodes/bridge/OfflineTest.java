@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.bridge;
+
+import static com.modcron.nodes.bridge.TwoServers.await;
+import static com.modcron.nodes.bridge.TwoServers.json;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.nodes.bridge.standin.StandInNode;
+import java.nio.file.Path;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** The other side offline, under each "when the other side is offline" choice. */
+class OfflineTest {
+  @TempDir Path dir;
+
+  @Test
+  void waitDropAndErrorForBridgeOut() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      StandInNode<?> waiting = s.beta.out("wait", new BridgeOut.Config("to-alpha", "orders",
+          "wait", null));
+      StandInNode<?> dropping = s.beta.out("drop", new BridgeOut.Config("to-alpha", "orders",
+          "drop", null));
+      StandInNode<?> failing = s.beta.out("error", new BridgeOut.Config("to-alpha", "orders",
+          "error", null));
+      s.pairAndStart();
+      s.alpha.stop();
+      await(() -> !TwoServers.side(s.beta, "to-alpha").isUp(), Duration.ofSeconds(5),
+          "beta sees alpha gone");
+
+      for (int i = 0; i < 10; i++) {
+        waiting.send(json("{\"n\": " + i + "}"));
+      }
+      for (int i = 0; i < 5; i++) {
+        dropping.send(json("{\"n\": " + (100 + i) + "}"));
+      }
+      for (int i = 0; i < 3; i++) {
+        failing.send(json("{\"n\": " + (200 + i) + "}"));
+      }
+      await(() -> waiting.inboxSize() == 10 && dropping.inboxSize() == 0
+          && failing.errors().size() == 3, Duration.ofSeconds(5), "each choice applied");
+      assertThat(failing.errors()).allMatch(e -> e.what().equals("alpha is offline"));
+      assertThat(TwoServers.side(s.beta, "to-alpha").counts()).containsEntry("dropped", 5L)
+          .containsEntry("waiting", 10L).containsEntry("failed", 3L);
+      await(() -> String.valueOf(s.beta.nodeLine("wait")).matches("alpha offline for .*, 10 waiting.*"),
+          Duration.ofSeconds(5), "the node's line");
+
+      s.alpha.start();
+      await(() -> s.alpha.arrived().size() == 10, Duration.ofSeconds(15), "the waiting ten");
+      assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(10));
+      await(() -> waiting.inboxSize() == 0, Duration.ofSeconds(5), "acknowledged");
+      assertThat(waiting.errors()).isEmpty();
+    }
+  }
+
+  @Test
+  void bridgeCallErrorsByDefaultAndCanWaitWithinItsTimeLimit() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "echo", null, null),
+          (m, reply) -> reply.answer(m));
+      StandInNode<?> byDefault = s.beta.call("default", new BridgeCall.Config("to-alpha", "echo",
+          null, null, Duration.ofSeconds(30)));
+      StandInNode<?> waits = s.beta.call("wait", new BridgeCall.Config("to-alpha", "echo",
+          "wait", null, Duration.ofSeconds(30)));
+      StandInNode<?> short_ = s.beta.call("short", new BridgeCall.Config("to-alpha", "echo",
+          "wait", null, Duration.ofMillis(500)));
+      s.pairAndStart();
+      s.alpha.stop();
+      await(() -> !TwoServers.side(s.beta, "to-alpha").isUp(), Duration.ofSeconds(5),
+          "beta sees alpha gone");
+
+      byDefault.send(json("{\"n\": 1}"));
+      waits.send(json("{\"n\": 2}"));
+      short_.send(json("{\"n\": 3}"));
+      await(() -> byDefault.errors().size() == 1 && short_.errors().size() == 1,
+          Duration.ofSeconds(5), "the default's error and the short wait's time-out");
+      assertThat(byDefault.errors().getFirst().what()).isEqualTo("alpha is offline");
+      assertThat(short_.errors().getFirst().what())
+          .isEqualTo("no answer within 500 ms: not sent (alpha offline), withdrawn");
+
+      s.alpha.start();
+      await(() -> waits.out().size() == 1, Duration.ofSeconds(15), "the waiting call answered");
+      assertThat(waits.out().getFirst().message().payload().get("n").asInt()).isEqualTo(2);
+      assertThat(s.alpha.arrived()).hasSize(1);
+    }
+  }
+}

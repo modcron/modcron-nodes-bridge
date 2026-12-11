@@ -54,6 +54,14 @@
       <version>${modcron.bridge.version}</version>
       <scope>test</scope>
     </dependency>
+    <!-- The library's stand-in Modcron: a side that speaks another protocol version, for the refusal. -->
+    <dependency>
+      <groupId>com.modcron</groupId>
+      <artifactId>modcron-bridge</artifactId>
+      <version>${modcron.bridge.version}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
     <!-- A WebSocket server standing in for the flows listener in the tests. -->
     <dependency>
       <groupId>org.apache.tomcat.embed</groupId>

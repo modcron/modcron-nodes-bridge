@@ -17,6 +17,7 @@ import com.modcron.nodes.bridge.BridgeOut;
 import com.modcron.nodes.bridge.BridgePairing;
 import com.modcron.nodes.bridge.BridgeStatus;
 import com.modcron.nodes.bridge.ListeningLink;
+import com.modcron.nodes.bridge.NodeLines;
 import com.modcron.nodes.bridge.Pairings;
 import com.modcron.nodes.bridge.side.Answering;
 import com.modcron.nodes.bridge.side.Arrival;
@@ -110,6 +111,22 @@ public final class StandInServer implements AutoCloseable {
 
   static {
     Pairings.use((host, pairing) -> ((OnServer) host).server().side(pairing));
+    NodeLines.use((host, text) -> {
+      if (host instanceof OnServer on) {
+        on.server().nodeLines.put(host.node().id(), text);
+      }
+    });
+  }
+
+  private final Map<String, String> nodeLines = new ConcurrentHashMap<>();
+
+  /**
+   * {@return a node's status line}
+   *
+   * @param nodeId the node
+   */
+  public String nodeLine(String nodeId) {
+    return nodeLines.get(nodeId);
   }
 
   private final String name;
