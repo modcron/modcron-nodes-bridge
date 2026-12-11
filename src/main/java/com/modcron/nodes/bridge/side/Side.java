@@ -180,7 +180,7 @@ public final class Side implements AutoCloseable {
         host.serverName(), SOFTWARE, settings.maxMessageBytes(), settings.windowBytes(), null);
     this.status = new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(),
         null);
-    var _ = scheduler.scheduleWithFixedDelay(this::showStatus, 1, 1, TimeUnit.SECONDS);
+    var _ = scheduler.scheduleWithFixedDelay(this::tick, 1, 1, TimeUnit.SECONDS);
   }
 
   private URI address() {
@@ -434,6 +434,24 @@ public final class Side implements AutoCloseable {
       host.emitStatus(watcher, next);
     }
     showStatus();
+  }
+
+  /**
+   * Each second: the status line, and a nudge again for any node with outcomes it has not taken
+   * yet. A nudge is refused while the node's nudged message still waits (offerAgain says false);
+   * this makes sure a refused one is never the last.
+   */
+  private void tick() {
+    showStatus();
+    java.util.Set<String> owed = new java.util.LinkedHashSet<>();
+    synchronized (finished) {
+      for (Done done : finished.values()) {
+        owed.add(done.memberId());
+      }
+    }
+    for (String member : owed) {
+      host.offerAgain(member);
+    }
   }
 
   private void showStatus() {
