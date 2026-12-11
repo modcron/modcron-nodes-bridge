@@ -236,7 +236,12 @@ def main():
         got = wait("the order on hq", arrived(1), 60)
         first = json.dumps(got[0])
         assert '"order": 1' in first or '"order":1' in first, first[:800]
-        assert branch_id in first and hq_id in first, "history lacks a server id: " + first[:1500]
+        # a node's recent messages leave the history out: the message debug view has it
+        debug = hq.api("GET", "/messages/%s" % got[0]["messageId"])
+        history = json.dumps((debug.get("message") or {}).get("history"))
+        assert branch_id in history and hq_id in history, \
+            "history lacks a server id: " + history[:1500]
+        say("history: " + history[:600])
         say("send: arrived on hq, history names both servers")
         steps.append("send: arrived once, with the payload and both servers' hops")
         status(hq)
