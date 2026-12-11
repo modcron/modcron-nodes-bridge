@@ -2,6 +2,8 @@
 package com.modcron.nodes.bridge;
 
 import com.modcron.node.Choice;
+import com.modcron.node.ActionAnswer;
+import com.modcron.node.ActionLevel;
 import com.modcron.node.ControlAction;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
@@ -106,12 +108,18 @@ public class BridgeCall implements ProcessNode<BridgeCall.Config> {
     return Problems.call(config.pairing(), config.to(), config.whenOffline(), config.timeLimit());
   }
 
-  /** Makes a pairing code for this node's pairing; the node log shows it. */
+  /**
+   * Makes a pairing code for this node's pairing, for the one who asked alone.
+   *
+   * @return the code, a secret answer: shown once, kept by no one
+   * @throws NodeError if no code could be made, in words
+   */
   @ControlAction(value = "make-pairing-code", label = "Make pairing code",
-      description = "Makes a pairing code, valid 10 minutes, shown in the node log.")
-  public void makePairingCode() {
+      level = ActionLevel.CONFIGURE,
+      description = "Makes a pairing code, valid 10 minutes and usable once, shown only to you.")
+  public ActionAnswer makePairingCode() throws NodeError {
     NodeHost<Config> h = host;
-    PairingActions.makeCode(h, h == null ? null : h.config().pairing());
+    return PairingActions.makeCode(h, h == null ? null : h.config().pairing());
   }
 
   /** Ends this node's pairing. */

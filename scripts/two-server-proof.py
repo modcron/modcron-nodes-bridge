@@ -7,8 +7,9 @@
 Starts two servers from the server jar, each with the plugin jar in its plugins folder and its own data folder
 under the work folder: "hq" listens, "branch" connects. Through the Server API only:
 
-1. hq: a Bridge pairing that listens at /bridge/branch-office; a flow Bridge In "orders" -> Debug, and Bridge In
-   "prices" -> Gate -> its reply connector. Make pairing code (a node action); the code is read from the node log.
+1. hq: a Bridge pairing that listens at /bridge/branch-office (a top-level prefix); a flow Bridge In "orders" -> Debug,
+   and Bridge In "prices" -> Gate -> its reply connector. Make pairing code (a node action) is refused to an Operate
+   key (403) and answers a Configure key with the code; the node log never shows the code.
 2. branch: a Bridge pairing that connects with that code (a secret); a flow Manual -> Bridge Out "orders", and
    Manual -> Bridge Call "prices" -> Debug.
 3. A send: the message reaches hq's Debug with its payload, and its history names both servers.
@@ -94,11 +95,17 @@ class Server:
             self.proc.wait(10)
         say(self.name + " stopped")
 
-    def api(self, method, path, body=None, ok=(200, 201, 204)):
+    def api(self, method, path, body=None, ok=(200, 201, 204), key=None):
+        status, text = self.call(method, path, body, key)
+        if status not in ok:
+            raise AssertionError("%s %s %s -> %d: %s" % (self.name, method, path, status, text[:800]))
+        return json.loads(text) if text.strip() else None
+
+    def call(self, method, path, body=None, key=None):
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request("http://127.0.0.1:%d/api/v1%s" % (self.port, path), data=data,
                                      method=method)
-        req.add_header("Authorization", "Bearer " + self.key)
+        req.add_header("Authorization", "Bearer " + (key or self.key))
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:
@@ -108,9 +115,7 @@ class Server:
         except urllib.error.HTTPError as e:
             text = e.read().decode()
             status = e.code
-        if status not in ok:
-            raise AssertionError("%s %s %s -> %d: %s" % (self.name, method, path, status, text[:800]))
-        return json.loads(text) if text.strip() else None
+        return status, text
 
     def deploy(self):
         self.api("POST", "/draft/deploy", {})
@@ -179,17 +184,28 @@ def main():
             "replyConnections": [{"id": "r1", "from": {"nodeId": "hq-pass", "output": "out"},
                                   "to": {"nodeId": "hq-prices", "input": "reply"}}]})
         hq.deploy()
-        hq.api("POST", "/nodes/hq-orders/actions/make-pairing-code", {})
-
-        def code():
-            for l in hq.log("hq-orders"):
-                t = l.get("text") or ""
-                if "mcb1:" in t:
-                    return t[t.index("mcb1:"):].split()[0]
-            return None
-        pairing_code = wait("the pairing code in hq's node log", code, 20)
-        say("pairing code made on hq (%d chars)" % len(pairing_code))
-        steps.append("pairing code made by a node action")
+        endpoint = next((x.get("endpoint") or {} for x in hq.api("GET", "/services/status")
+                         if x.get("name") == "to-branch"), {})
+        where = (endpoint.get("address") or "").split("://", 1)[-1]
+        where = where[where.find("/"):] if "/" in where else ""
+        assert endpoint.get("path") == "/bridge" + PATH and where == "/bridge" + PATH, \
+            "the pairing does not listen at /bridge%s: %s" % (PATH, json.dumps(endpoint)[:400])
+        steps.append("hq listens at /bridge" + PATH)
+        operate = hq.api("POST", "/access-keys", {"name": "watcher", "level": "operate"})["key"]
+        status_, text = hq.call("POST", "/nodes/hq-orders/actions/make-pairing-code", {}, key=operate)
+        assert status_ == 403 and "Configure" in text, \
+            "an Operate key was not refused: %d %s" % (status_, text[:400])
+        say("make pairing code with an Operate key: 403, " + text[:160])
+        made = wait("make pairing code with a Configure key", lambda: hq.api(
+            "POST", "/nodes/hq-orders/actions/make-pairing-code", {}), 20)
+        answer = made.get("answer") or {}
+        pairing_code = answer.get("text") or ""
+        assert pairing_code.startswith("mcb1:"), "no code in the answer: %s" % json.dumps(made)[:400]
+        assert answer.get("secret") is True, "the answer is not marked secret: %s" % answer.get("secret")
+        logged = json.dumps(hq.log("hq-orders"))
+        assert pairing_code not in logged and "mcb1:" not in logged, "the code is in the node log"
+        say("pairing code made on hq (%d chars), secret, not in the node log" % len(pairing_code))
+        steps.append("pairing code: Operate key refused, Configure key answered, code not logged")
 
         # 2. branch connects
         branch.api("PUT", "/draft/services/default/to-hq", {
@@ -257,8 +273,11 @@ def main():
             try:
                 if s.proc and s.proc.poll() is None:
                     status(s)
-            except Exception:
-                pass
+                    for l in s.api("GET", "/log?limit=60"):
+                        print("  %s log: %s %s %s" % (s.name, l.get("level"), l.get("nodeId"),
+                                                      (l.get("text") or "")[:300]))
+            except Exception as e2:
+                print("  (%s: no log: %s)" % (s.name, e2))
         return 1
     finally:
         branch.stop()

@@ -17,7 +17,8 @@ connection. The protocol is written down in that repository (`docs/protocol.md`)
 
 One side listens (role *listen*: a path under `/bridge/` on the flows port, and its own address as the other side
 reaches it); the other connects (role *connect*). On the side that makes the code, right-click any Bridge node of
-the pairing in Operate › **Make pairing code**: the code is shown in the node log, valid 10 minutes, usable once.
+the pairing in Operate › **Make pairing code** (it needs a Configure key): the code is shown once, only to you, valid
+10 minutes and usable once; the server keeps only a hash of it, and the node log says only that one was made.
 Paste it into the other side's pairing (*Pairing code*). An app always listens and makes its code in its own pairing
 page; paste it on the Modcron side. **Unpair** (the same menu) drops the keys and the connection.
 

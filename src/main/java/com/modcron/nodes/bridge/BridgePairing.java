@@ -44,8 +44,8 @@ import java.util.regex.Pattern;
             + " One side listens (on the flows port, at /bridge/<path>) and makes a pairing code;"
             + " the other connects, with the code pasted here once. Bridge In, Bridge Out, Bridge"
             + " Call and Bridge Status nodes pick it by name. Make a code: right-click a Bridge"
-            + " node of this pairing in Operate › Make pairing code; it is shown in the node log"
-            + " and valid 10 minutes.")
+            + " node of this pairing in Operate › Make pairing code (needs Configure); it is"
+            + " shown once, only to you, and valid 10 minutes.")
 public record BridgePairing(
     @Field(
             label = "Role",
@@ -142,12 +142,6 @@ public record BridgePairing(
         && (path == null || !PATH.matcher(path.strip()).matches())) {
       problems.add(Problem.error("path", "Listening needs a path under /bridge, such as"
           + " /branch-office: a '/', then 1 to 64 letters, digits, '-' or '_'."));
-    }
-    if (roleOrDefault() == Side.Role.LISTEN) {
-      // TODO(landing blocker): drop once a control action can answer its caller alone (ActionAnswer)
-      problems.add(Problem.warning("role", "For now, Make pairing code writes the code to the node"
-          + " log, where anyone who may read this server's log sees it: pair right after making"
-          + " it. A code works once and for 10 minutes."));
     }
     if (address != null && !address.isBlank()) {
       try {
