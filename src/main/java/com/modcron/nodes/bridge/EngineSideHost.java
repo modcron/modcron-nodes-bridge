@@ -29,8 +29,7 @@ import java.util.List;
 import tools.jackson.databind.JsonNode;
 
 /**
- * What the engine gives a running pairing, from its endpoint's or its link's host. The one piece of
- * Node API 0.10 still to come, {@code Member.offerAgain()}, says so in words when used.
+ * What the engine gives a running pairing, from its endpoint's or its link's host.
  */
 final class EngineSideHost implements SideHost {
   /** The parts of an endpoint's or a link's host a pairing uses. */
@@ -194,11 +193,6 @@ final class EngineSideHost implements SideHost {
     this.view = view;
   }
 
-  private static UnsupportedOperationException notYet(String piece) {
-    return new UnsupportedOperationException("This server does not give a pairing " + piece
-        + " yet (Node API 0.10)");
-  }
-
   @Override
   public String serverId() {
     return view.serverId();
@@ -275,7 +269,12 @@ final class EngineSideHost implements SideHost {
 
   @Override
   public void offerAgain(String memberId) {
-    throw notYet("a way to offer a node's handed-back messages again");
+    for (Member member : view.members().processing()) {
+      if (member.nodeId().equals(memberId)) {
+        // false needs nothing: a nudge is pending, the node is stopping, or nothing waits
+        var _ = member.offerAgain();
+      }
+    }
   }
 
   @Override
