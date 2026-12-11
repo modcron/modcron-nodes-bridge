@@ -14,6 +14,7 @@ import tools.jackson.databind.JsonNode;
  * inbox until its {@link Outcome} is known.
  *
  * @param memberId the node that sends it, nudged when its outcome is known
+ * @param localId its message id in the node's inbox
  * @param id its message id on the wire, the same each time the node gives it
  * @param to the name on the other side
  * @param deadline for a call, when its time limit ends; null for a send
@@ -25,7 +26,7 @@ import tools.jackson.databind.JsonNode;
  * @param history the hops so far, or none
  * @param attachments its attachments
  */
-public record Outgoing(String memberId, UUID id, String to, Instant deadline, Duration timeLimit, JsonNode payload,
+public record Outgoing(String memberId, String localId, UUID id, String to, Instant deadline, Duration timeLimit, JsonNode payload,
     Map<String, String> tags, int priority, String traceId, List<Frame.Hop> history,
     List<Attached> attachments) {
   /** Copies the collections. */

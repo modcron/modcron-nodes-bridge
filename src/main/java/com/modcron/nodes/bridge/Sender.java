@@ -5,7 +5,6 @@ import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
 import com.modcron.node.Outputs;
-import com.modcron.node.WaitingMessage;
 import com.modcron.nodes.bridge.side.Attached;
 import com.modcron.nodes.bridge.side.Outcome;
 import com.modcron.nodes.bridge.side.Outgoing;
@@ -82,22 +81,20 @@ final class Sender {
     }
     host.clearAlarm();
     Outputs result = Outputs.none();
-    for (WaitingMessage waiting : host.inbox()) {
-      if (!waiting.notYet() || waiting.id().equals(in.id())) {
+    UUID id = id(side, in.id());
+    Outcome mine = null;
+    for (Side.Done done : side.finishedFor(host.node().id())) {
+      if (done.id().equals(id)) {
+        mine = done.outcome();
         continue;
       }
-      Outcome known = side.outcome(id(side, waiting.id()));
-      if (known != null) {
-        Message taken = host.take(waiting.id());
-        if (taken != null) {
-          result = add(result, taken, known);
-        }
+      Message taken = host.take(done.localId());
+      if (taken != null) {
+        result = add(result, taken, done.outcome());
       }
     }
-    UUID id = id(side, in.id());
-    Outcome known = side.outcome(id);
-    if (known != null) {
-      return add(result, in, known);
+    if (mine != null) {
+      return add(result, in, mine);
     }
     if (!side.isUp() && !side.holds(id)) {
       switch (setup.whenOffline()) {
@@ -138,7 +135,7 @@ final class Sender {
     List<Attached> attachments = new ArrayList<>();
     in.attachments().values().forEach(a -> attachments.add(
         new Attached(a.name(), a.contentType(), a.asReadOnlyBuffer())));
-    return new Outgoing(host.node().id(), id, setup.to(), deadline, setup.timeLimit(),
+    return new Outgoing(host.node().id(), in.id(), id, setup.to(), deadline, setup.timeLimit(),
         in.payload(), Carrying.tagsOut(in.tags()), Carrying.priorityOut(in.priority()),
         in.traceId(), setup.sendHistory()
             ? Carrying.history(in, side.serverId(), side.serverName()) : List.of(),

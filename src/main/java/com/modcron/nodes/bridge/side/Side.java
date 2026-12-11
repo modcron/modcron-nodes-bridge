@@ -24,7 +24,9 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -105,7 +107,7 @@ public final class Side implements AutoCloseable {
   private final ScheduledExecutorService scheduler;
   private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
   private final Counts counts = new Counts();
-  private final Map<UUID, Outcome> finished = new ConcurrentHashMap<>();
+  private final Map<UUID, Done> finished = new LinkedHashMap<>();
   private final Set<String> greeted = new HashSet<>();
   private final PairingKeys keys;
   private final IdBook seen;
@@ -211,16 +213,17 @@ public final class Side implements AutoCloseable {
 
   /**
    * Takes a message to send. It is sent once the other side is up and offers its name, and kept
-   * until acknowledged; the node keeps it in its inbox and asks {@link #outcome} when nudged.
+   * until acknowledged; the node keeps it in its inbox and asks {@link #finishedFor} when nudged.
    * Giving a message it holds already changes nothing.
    *
    * @param out the message
    * @return null when taken to send; an outcome when it cannot be sent at all
    */
   public Outcome send(Outgoing out) {
-    Outcome known = finished.get(out.id());
-    if (known != null) {
-      return null;
+    synchronized (finished) {
+      if (finished.containsKey(out.id())) {
+        return null;
+      }
     }
     if (sending.holds(out.id())) {
       return null;
@@ -243,12 +246,33 @@ public final class Side implements AutoCloseable {
   }
 
   /**
-   * {@return what became of a message, once: null while it waits}
+   * A message whose outcome is known, for its node to take from its inbox.
    *
-   * @param id its id
+   * @param memberId the node
+   * @param localId its id in the node's inbox
+   * @param id its id on the wire
+   * @param outcome what became of it
    */
-  public Outcome outcome(UUID id) {
-    return finished.remove(id);
+  public record Done(String memberId, String localId, UUID id, Outcome outcome) {}
+
+  /**
+   * {@return the messages of a node whose outcome is known, once each, in the order they became
+   * known}
+   *
+   * @param memberId the node
+   */
+  public List<Done> finishedFor(String memberId) {
+    synchronized (finished) {
+      List<Done> list = new ArrayList<>();
+      for (var it = finished.entrySet().iterator(); it.hasNext(); ) {
+        Map.Entry<UUID, Done> e = it.next();
+        if (e.getValue().memberId().equals(memberId)) {
+          list.add(e.getValue());
+          it.remove();
+        }
+      }
+      return list;
+    }
   }
 
   /**
@@ -276,7 +300,9 @@ public final class Side implements AutoCloseable {
     } else {
       counts.sent.incrementAndGet();
     }
-    finished.put(out.id(), outcome);
+    synchronized (finished) {
+      finished.put(out.id(), new Done(out.memberId(), out.localId(), out.id(), outcome));
+    }
     host.offerAgain(out.memberId());
   }
 
