@@ -13,12 +13,11 @@ import java.util.function.BiConsumer;
 /**
  * Every Bridge node's status line says its pairing's state ("Up: alpha", "alpha offline for 4
  * min, 120 waiting", or why the other side was refused), refreshed once a second while the node
- * runs. The line is the node's {@code statusText} (Node API 0.9's {@code NodeHost.statusText});
- * until the engine has it, tests put a stand-in's in its place with {@link #use}.
+ * runs: the node's {@code statusText}. Tests may put a stand-in's in its place with {@link #use}.
  */
 public final class NodeLines {
   private static final Map<NodeHost<?>, String> WATCHED = new ConcurrentHashMap<>();
-  private static volatile BiConsumer<NodeHost<?>, String> show = (host, text) -> {};
+  private static volatile BiConsumer<NodeHost<?>, String> show = NodeHost::statusText;
   private static ScheduledExecutorService refresher;
 
   private NodeLines() {}

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.bridge;
 
+import com.modcron.node.Choice;
 import com.modcron.node.ControlAction;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.FormView;
+import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
 import com.modcron.node.Problem;
 import com.modcron.node.Served;
@@ -45,7 +48,7 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
       @Field(label = "Pairing", kind = FieldKind.SERVICE, serviceType = "bridge-pairing",
               required = true, help = "The Bridge pairing whose other side may send here.")
           String pairing,
-      @Field(label = "Name", kind = FieldKind.SELECT, optionsFrom = "service",
+      @Field(label = "Name", kind = FieldKind.SELECT, optionsFrom = PairingChoices.SENDS,
               optionsDependOn = {"pairing"}, required = true,
               help = "What the other side sends to: for an app, one of the events it sends, or"
                   + " a name of your own for the calls it makes.")
@@ -69,6 +72,11 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
   @Override
   public void stop(TriggerHost<Config> host) {
     NodeLines.unwatch(host);
+  }
+
+  @Override
+  public List<Choice> options(String source, Config config, FormView form) throws NodeError {
+    return PairingChoices.of(form, config.pairing(), source);
   }
 
   @Override

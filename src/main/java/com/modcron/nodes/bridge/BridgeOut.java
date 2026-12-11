@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.bridge;
 
+import com.modcron.node.Choice;
 import com.modcron.node.ControlAction;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.FormView;
 import com.modcron.node.Message;
 import com.modcron.node.NodeHost;
+import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
 import com.modcron.node.Outputs;
 import com.modcron.node.ProcessNode;
@@ -42,7 +45,7 @@ public class BridgeOut implements ProcessNode<BridgeOut.Config> {
       @Field(label = "Pairing", kind = FieldKind.SERVICE, serviceType = "bridge-pairing",
               required = true, help = "The Bridge pairing to send on.")
           String pairing,
-      @Field(label = "To", kind = FieldKind.SELECT, optionsFrom = "service",
+      @Field(label = "To", kind = FieldKind.SELECT, optionsFrom = PairingChoices.TAKES,
               optionsDependOn = {"pairing"}, required = true,
               help = "The name on the other side, from what it offers (the last list it gave"
                   + " while it is offline).")
@@ -79,6 +82,11 @@ public class BridgeOut implements ProcessNode<BridgeOut.Config> {
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws Exception {
     return Sender.handle(in, host, host.config().setup());
+  }
+
+  @Override
+  public List<Choice> options(String source, Config config, FormView form) throws NodeError {
+    return PairingChoices.of(form, config.pairing(), source);
   }
 
   @Override
