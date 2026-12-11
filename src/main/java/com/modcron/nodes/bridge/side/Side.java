@@ -62,9 +62,10 @@ public final class Side implements AutoCloseable {
    * @param windowBytes the most unacknowledged bytes towards this side
    * @param timing liveness times
    * @param firstBusyWait the first wait after {@code busy}
+   * @param firstBackoff connecting: the first wait before connecting again
    */
   public record Settings(Role role, URI address, String pastedCode, long maxMessageBytes,
-      long windowBytes, Timing timing, Duration firstBusyWait) {
+      long windowBytes, Timing timing, Duration firstBusyWait, Duration firstBackoff) {
     /**
      * {@return settings with the protocol's times}
      *
@@ -77,7 +78,19 @@ public final class Side implements AutoCloseable {
     public static Settings of(Role role, URI address, String pastedCode, long maxMessageBytes,
         long windowBytes) {
       return new Settings(role, address, pastedCode, maxMessageBytes, windowBytes, Timing.PROTOCOL,
-          Duration.ofSeconds(1));
+          Duration.ofSeconds(1), Connector.FIRST_BACKOFF);
+    }
+
+    /**
+     * {@return these settings with other times, for tests}
+     *
+     * @param newTiming liveness times
+     * @param newFirstBusyWait the first wait after {@code busy}
+     * @param newFirstBackoff the first wait before connecting again
+     */
+    public Settings times(Timing newTiming, Duration newFirstBusyWait, Duration newFirstBackoff) {
+      return new Settings(role, address, pastedCode, maxMessageBytes, windowBytes, newTiming,
+          newFirstBusyWait, newFirstBackoff);
     }
   }
 
@@ -142,7 +155,9 @@ public final class Side implements AutoCloseable {
         throw new NodeError("Connecting needs the other side's address: give one, or paste a"
             + " pairing code that has one");
       }
-      connector = new Connector(address, this::connecting, scheduler, new Random());
+      connector = new Connector(address, this::connecting, scheduler, new Random(),
+          settings.firstBackoff(), Connector.MAX_BACKOFF.compareTo(settings.firstBackoff()) > 0
+              ? Connector.MAX_BACKOFF : settings.firstBackoff());
       connector.start();
     }
     showStatus();
