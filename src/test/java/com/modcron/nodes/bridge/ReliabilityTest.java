@@ -63,8 +63,9 @@ class ReliabilityTest {
             } finally {
               restarting.readLock().unlock();
             }
-            if (i % 100 == 99) {
-              sleep(5);
+            // paced, so the cuts and restarts fall in the middle of the traffic
+            if (i % 10 == 9) {
+              sleep(10);
             }
           }
         }));
@@ -103,6 +104,8 @@ class ReliabilityTest {
       try {
         await(() -> s.alpha.arrived().size() + s.beta.arrived().size() >= total,
             Duration.ofMinutes(10), "all " + total + " messages");
+        // a late repeat would show here
+        sleep(1000);
       } finally {
         done.set(true);
         chaosThread.join();

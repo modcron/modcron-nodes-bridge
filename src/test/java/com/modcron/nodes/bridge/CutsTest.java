@@ -50,31 +50,27 @@ class CutsTest {
           null, null));
       s.pairAndStart(true);
 
-      AtomicBoolean done = new AtomicBoolean();
       Thread producer = Thread.ofVirtual().start(() -> {
         for (int i = 0; i < EVENTS; i++) {
           toAlpha.send(json("{\"n\": " + i + "}"));
           toBeta.send(json("{\"n\": " + i + "}"));
-          ReliabilityTest.sleep(i % 20 == 19 ? 30 : 0);
+          // paced over the three cuts
+          ReliabilityTest.sleep(10);
         }
       });
+      long gap = Math.max(1200, 2 * backoffMs);
       Thread cutter = Thread.ofVirtual().start(() -> {
-        for (int cut = 0; cut < 3 && !done.get(); cut++) {
-          ReliabilityTest.sleep(300);
+        for (int cut = 0; cut < 3; cut++) {
+          ReliabilityTest.sleep(cut == 0 ? 300 : gap);
           s.proxy.cut(seen);
-          ReliabilityTest.sleep(Math.max(1500, 2 * backoffMs));
         }
       });
-      try {
-        await(() -> s.alpha.arrived().size() >= EVENTS && s.beta.arrived().size() >= EVENTS,
-            Duration.ofSeconds(60), "all events both ways");
-        // a late repeat would show here
-        ReliabilityTest.sleep(1000);
-      } finally {
-        done.set(true);
-        cutter.join();
-        producer.join();
-      }
+      cutter.join();
+      producer.join();
+      await(() -> s.alpha.arrived().size() >= EVENTS && s.beta.arrived().size() >= EVENTS,
+          Duration.ofSeconds(60), "all events both ways");
+      // a late repeat would show here
+      ReliabilityTest.sleep(1000);
       assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(EVENTS));
       assertThat(BridgeTest.numbers(s.beta.arrived())).isEqualTo(BridgeTest.range(EVENTS));
       await(() -> toAlpha.inboxSize() == 0 && toBeta.inboxSize() == 0, Duration.ofSeconds(20),
