@@ -14,7 +14,9 @@ under the work folder: "hq" listens, "branch" connects. Through the Server API o
    Manual -> Bridge Call "prices" -> Debug.
 3. A send: the message reaches hq's Debug with its payload, and its history names both servers.
 4. A call: the answer reaches branch's Debug.
-5. Offline: hq stops; branch sends three messages (they wait); hq starts again; all three arrive, once each.
+5. Offline: hq stops; branch sends three messages through a Bridge Out set to wait, one through one set to drop
+   and one through one set to error (it fails at once, in words); hq starts again; the three waiting arrive, once
+   each, and the dropped and failed ones never do.
 
 Both servers are stopped in every case (finally), also when a step fails. Exit code 0 when every step passed.
 The data folders stay for a look on failure; the caller deletes the work folder when the result is written down.
@@ -217,11 +219,18 @@ def main():
                 node("b-send", "manual"),
                 node("b-orders", "bridge-out", {"pairing": "to-hq", "to": "orders",
                                                 "whenOffline": "wait"}),
+                node("b-drop-send", "manual"),
+                node("b-drop", "bridge-out", {"pairing": "to-hq", "to": "orders",
+                                              "whenOffline": "drop"}),
+                node("b-err-send", "manual"),
+                node("b-err", "bridge-out", {"pairing": "to-hq", "to": "orders",
+                                             "whenOffline": "error"}),
                 node("b-ask", "manual"),
                 node("b-prices", "bridge-call", {"pairing": "to-hq", "to": "prices"}),
                 node("b-answer", "debug", {"path": ""})],
             "connections": [line("c1", "b-send", "b-orders"), line("c2", "b-ask", "b-prices"),
-                            line("c3", "b-prices", "b-answer")]})
+                            line("c3", "b-prices", "b-answer"), line("c4", "b-drop-send", "b-drop"),
+                            line("c5", "b-err-send", "b-err")]})
         branch.deploy()
         status(branch)
 
@@ -257,16 +266,32 @@ def main():
 
         # 5. offline: hq down, three sends wait, hq back, all three arrive once
         hq.stop()
+        time.sleep(3)
         for i in (2, 3, 4):
             branch.api("POST", "/nodes/b-send/trigger", {"payload": {"order": i}})
-        time.sleep(3)
+        branch.api("POST", "/nodes/b-drop-send/trigger", {"payload": {"order": 100}})
+        branch.api("POST", "/nodes/b-err-send/trigger", {"payload": {"order": 200}})
+
+        def failed():
+            for m in branch.messages("b-err"):
+                if m.get("error"):
+                    return m["error"]
+            return None
+        error = wait("Bridge Out (error) to fail while hq is down", failed, 30)
+        say("offline, error: failed in words: " + json.dumps(error)[:300])
+        steps.append("offline, error: failed at once in words")
+        time.sleep(2)
         hq.start()
         got = wait("the three waiting orders on hq", arrived(4), 120)
-        orders = sorted(json.loads(json.dumps(m))["input"]["payload"]["order"] for m in got
-                        if isinstance(m.get("input", {}).get("payload"), dict))
-        assert orders == [1, 2, 3, 4], "orders on hq: %s" % orders
-        say("offline: the three waiting orders arrived after hq's restart, each once")
-        steps.append("offline: 3 sends waited while hq was down, arrived once each after its restart")
+        time.sleep(10)  # anything sent twice, dropped or failed would have arrived by now
+        got = hq.messages("hq-seen")
+        orders = sorted(m["input"]["payload"]["order"] for m in got
+                        if isinstance((m.get("input") or {}).get("payload"), dict))
+        assert orders == [1, 2, 3, 4], "orders on hq (want [1, 2, 3, 4]): %s" % orders
+        say("offline: orders on hq after its restart: %s" % orders)
+        steps.append("offline, wait: 3 sends waited while hq was down, arrived once each after its"
+                     " restart (4 in all)")
+        steps.append("offline, drop: the dropped send never arrived")
         status(hq)
         status(branch)
         say("PROOF PASSED: " + "; ".join(steps))
