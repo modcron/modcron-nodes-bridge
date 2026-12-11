@@ -356,20 +356,66 @@ final class Intake {
     }
     Arrival arrival = new Arrival(msg.id(), msg.to(), msg.payload(), msg.tags(), msg.priority(),
         msg.traceId(), msg.history(), work.files());
+    // Never taken twice: the id is on disk as being handed on BEFORE the engine gets the message.
+    // When it cannot be recorded (a full disk), nothing is handed on: busy, in words, and the
+    // other side sends it again later.
+    String cannot = seen.tryPut(msg.id(), HANDING);
+    if (cannot != null) {
+      seen.forget(msg.id());
+      warnOnce("This side cannot record the messages it takes (" + cannot + "): it takes none"
+          + " until it can; the other side keeps them and sends them again.");
+      hold(session, msg, Result.BUSY, "the other side cannot record what it takes now: " + cannot);
+      return;
+    }
     try {
       host.hand(taker.get(), arrival, left, msg.call() ? answering(msg.id()) : null);
     } catch (NotTaken e) {
       if (e.result() == Result.BUSY) {
+        notTaken(msg.id());
         hold(session, msg, Result.BUSY, e.getMessage());
       } else {
-        seen.put(msg.id(), "refused " + e.getMessage());
+        keep(msg.id(), "refused " + e.getMessage());
         send(session, new Ack(msg.id(), Result.REFUSED, e.getMessage()));
       }
       return;
+    } catch (RuntimeException e) {
+      notTaken(msg.id()); // not in the flow: it may come again
+      throw e;
     }
-    seen.put(msg.id(), "taken");
+    // in the flow now: kept as taken in memory even if the disk refuses the line (then a restart
+    // finds "handing" and does not hand it on again)
+    keep(msg.id(), "taken");
     counts.taken.incrementAndGet();
     send(session, new Ack(msg.id(), Result.TAKEN, null));
+  }
+
+  /** The word kept while a message is being handed to the engine. */
+  static final String HANDING = "handing";
+
+  private void notTaken(UUID id) {
+    seen.forget(id);
+    String cannot = seen.tryPut(id, "not taken");
+    seen.forget(id);
+    if (cannot != null) {
+      warnOnce("This side cannot record the messages it takes (" + cannot + ").");
+    }
+  }
+
+  private void keep(UUID id, String word) {
+    String cannot = seen.tryPut(id, word);
+    if (cannot != null) {
+      warnOnce("This side cannot record the messages it takes (" + cannot + "): what it took"
+          + " is known until it restarts.");
+    }
+  }
+
+  private volatile String lastWarning;
+
+  private void warnOnce(String words) {
+    if (!words.equals(lastWarning)) {
+      lastWarning = words;
+      host.log().warn(words);
+    }
   }
 
   /** Answers busy (or unknown-name) and holds the name until this message comes again. */
@@ -431,6 +477,14 @@ final class Intake {
 
   private void repeat(Session session, UUID id, IdBook.Entry before) {
     counts.repeats.incrementAndGet();
+    if (HANDING.equals(before.word())) {
+      // the server stopped (or the disk refused the line) between handing it on and keeping it
+      // as taken: the flow may have it; never hand it on twice, and say so
+      host.log().warn("Message " + id + " was being handed on when this server stopped: it is"
+          + " not handed on again. If the flow does not have it, ask the other side to send it"
+          + " once more.");
+      keep(id, "taken (was being handed on at a stop)");
+    }
     if (before.word().startsWith("refused ")) {
       send(session, new Ack(id, Result.REFUSED, before.word().substring("refused ".length())));
     } else {

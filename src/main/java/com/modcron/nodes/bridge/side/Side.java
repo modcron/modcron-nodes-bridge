@@ -65,9 +65,10 @@ public final class Side implements AutoCloseable {
    * @param timing liveness times
    * @param firstBusyWait the first wait after {@code busy}
    * @param firstBackoff connecting: the first wait before connecting again
+   * @param disk where a test makes the disk refuse the side's own files; {@link Disk#AS_IS} else
    */
   public record Settings(Role role, URI address, String pastedCode, long maxMessageBytes,
-      long windowBytes, Timing timing, Duration firstBusyWait, Duration firstBackoff) {
+      long windowBytes, Timing timing, Duration firstBusyWait, Duration firstBackoff, Disk disk) {
     /**
      * {@return settings with the protocol's times}
      *
@@ -80,7 +81,7 @@ public final class Side implements AutoCloseable {
     public static Settings of(Role role, URI address, String pastedCode, long maxMessageBytes,
         long windowBytes) {
       return new Settings(role, address, pastedCode, maxMessageBytes, windowBytes, Timing.PROTOCOL,
-          Duration.ofSeconds(1), Connector.FIRST_BACKOFF);
+          Duration.ofSeconds(1), Connector.FIRST_BACKOFF, Disk.AS_IS);
     }
 
     /**
@@ -92,8 +93,33 @@ public final class Side implements AutoCloseable {
      */
     public Settings times(Timing newTiming, Duration newFirstBusyWait, Duration newFirstBackoff) {
       return new Settings(role, address, pastedCode, maxMessageBytes, windowBytes, newTiming,
-          newFirstBusyWait, newFirstBackoff);
+          newFirstBusyWait, newFirstBackoff, disk);
     }
+
+    /**
+     * {@return these settings with a disk that may refuse writes, for tests}
+     *
+     * @param newDisk the disk
+     */
+    public Settings disk(Disk newDisk) {
+      return new Settings(role, address, pastedCode, maxMessageBytes, windowBytes, timing,
+          firstBusyWait, firstBackoff, newDisk);
+    }
+  }
+
+  /** The side's own files as the disk takes them: a test makes it refuse a write (a full disk). */
+  @FunctionalInterface
+  public interface Disk {
+    /** The disk as it is. */
+    Disk AS_IS = file -> {};
+
+    /**
+     * Called before each line is written to one of the side's own files.
+     *
+     * @param file the file's name, such as {@code taken.ids}
+     * @throws java.io.IOException to refuse the write, as a full disk would
+     */
+    void beforeWrite(String file) throws java.io.IOException;
   }
 
   private static final String SOFTWARE = "modcron-nodes-bridge/"
@@ -142,8 +168,10 @@ public final class Side implements AutoCloseable {
     this.scheduler = Executors.newScheduledThreadPool(1, Thread.ofPlatform().daemon()
         .name("bridge-" + host.pairingName()).factory());
     Path data = host.data();
-    this.seen = IdBook.open(data.resolve("taken.ids"), Duration.ofHours(24), clock);
-    this.firstSent = IdBook.open(data.resolve("sent.ids"), Duration.ofDays(2), clock);
+    this.seen = IdBook.open(data.resolve("taken.ids"), Duration.ofHours(24), clock,
+        settings.disk());
+    this.firstSent = IdBook.open(data.resolve("sent.ids"), Duration.ofDays(2), clock,
+        settings.disk());
     this.lastOffers = readOffers(data.resolve("offers.json"));
     this.sending = new Sending(clock, scheduler, firstSent, this::recorded,
         out -> host.offerAgain(out.memberId()), settings.firstBusyWait());

@@ -127,7 +127,7 @@ class LoadTest {
       // a window wide enough for all three at once, so the memory is what holds them back
       java.util.function.UnaryOperator<Side.Settings> wide = t -> new Side.Settings(t.role(),
           t.address(), t.pastedCode(), t.maxMessageBytes(), 64L << 20, t.timing(),
-          Duration.ofMillis(50), t.firstBackoff());
+          Duration.ofMillis(50), t.firstBackoff(), t.disk());
       s.alpha.tune(wide);
       s.beta.tune(wide);
       s.pairAndStart();

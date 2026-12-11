@@ -29,15 +29,17 @@ final class IdBook {
   private final Path file;
   private final Duration keep;
   private final Clock clock;
+  private final Side.Disk disk;
   private final Map<UUID, Entry> entries = new LinkedHashMap<>();
   private FileChannel channel;
   private BufferedWriter writer;
   private long lines;
 
-  private IdBook(Path file, Duration keep, Clock clock) {
+  private IdBook(Path file, Duration keep, Clock clock, Side.Disk disk) {
     this.file = file;
     this.keep = keep;
     this.clock = clock;
+    this.disk = disk;
   }
 
   /**
@@ -46,10 +48,11 @@ final class IdBook {
    * @param file its file
    * @param keep how long an id is kept
    * @param clock the time
+   * @param disk the disk, which a test may make refuse writes
    * @return the book
    */
-  static IdBook open(Path file, Duration keep, Clock clock) {
-    IdBook book = new IdBook(file, keep, clock);
+  static IdBook open(Path file, Duration keep, Clock clock, Side.Disk disk) {
+    IdBook book = new IdBook(file, keep, clock, disk);
     book.load();
     return book;
   }
@@ -110,6 +113,7 @@ final class IdBook {
     Entry entry = new Entry(clock.instant(), oneLine);
     entries.put(id, entry);
     try {
+      disk.beforeWrite(file.getFileName().toString());
       writer.write(id + " " + entry.at().toEpochMilli() + " " + oneLine + "\n");
       writer.flush();
       channel.force(false);
@@ -121,6 +125,32 @@ final class IdBook {
     } catch (IOException e) {
       throw new UncheckedIOException("cannot write " + file.getFileName(), e);
     }
+  }
+
+  /**
+   * As {@link #put}, saying instead of throwing when the disk cannot take the line: the word is
+   * kept in memory either way, so this process still knows it.
+   *
+   * @param id the id
+   * @param word one line of words
+   * @return null when it is on disk, else why not
+   */
+  synchronized String tryPut(UUID id, String word) {
+    try {
+      put(id, word);
+      return null;
+    } catch (UncheckedIOException e) {
+      return e.getCause() == null ? e.getMessage() : e.getMessage() + ": " + e.getCause();
+    }
+  }
+
+  /**
+   * Forgets an id in memory only (its last line on disk stays until the book is rewritten).
+   *
+   * @param id the id
+   */
+  synchronized void forget(UUID id) {
+    entries.remove(id);
   }
 
   /** {@return how many ids are kept} */
