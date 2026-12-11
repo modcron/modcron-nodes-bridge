@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""The Bridge on two real Modcron servers: pairing, a send, a call, and a send while the other side is down.
+
+    scripts/two-server-proof.py <server jar> <plugin jar> <work folder>
+
+Starts two servers from the server jar, each with the plugin jar in its plugins folder and its own data folder
+under the work folder: "hq" listens, "branch" connects. Through the Server API only:
+
+1. hq: a Bridge pairing that listens at /bridge/branch-office; a flow Bridge In "orders" -> Debug, and Bridge In
+   "prices" -> Gate -> its reply connector. Make pairing code (a node action); the code is read from the node log.
+2. branch: a Bridge pairing that connects with that code (a secret); a flow Manual -> Bridge Out "orders", and
+   Manual -> Bridge Call "prices" -> Debug.
+3. A send: the message reaches hq's Debug with its payload, and its history names both servers.
+4. A call: the answer reaches branch's Debug.
+5. Offline: hq stops; branch sends three messages (they wait); hq starts again; all three arrive, once each.
+
+Both servers are stopped in every case (finally), also when a step fails. Exit code 0 when every step passed.
+The data folders stay for a look on failure; the caller deletes the work folder when the result is written down.
+"""
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+SERVER_JAR, PLUGIN_JAR, WORK = sys.argv[1], sys.argv[2], sys.argv[3]
+PATH = "/branch-office"
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def say(text):
+    print(time.strftime("%H:%M:%S"), text, flush=True)
+
+
+class Server:
+    def __init__(self, name):
+        self.name = name
+        self.data = os.path.join(WORK, name)
+        os.makedirs(os.path.join(self.data, "plugins"), exist_ok=True)
+        shutil.copy(PLUGIN_JAR, os.path.join(self.data, "plugins", "modcron-nodes-bridge.jar"))
+        self.port = free_port()
+        self.flow_port = free_port()
+        self.proc = None
+        self.key = None
+
+    def start(self):
+        log = open(os.path.join(WORK, self.name + "-server.log"), "a")
+        self.proc = subprocess.Popen(
+            ["java", "-Xmx256m", "-XX:+ExitOnOutOfMemoryError", "-jar", SERVER_JAR,
+             "--server.port=%d" % self.port, "--server.address=127.0.0.1",
+             "--modcron.flow-listener-port=%d" % self.flow_port,
+             "--modcron.data-dir=" + self.data, "--modcron.plugins.downloads=false",
+             "--modcron.installation-statistics.never=true",
+             "--modcron.public-url=http://127.0.0.1:%d" % self.port],
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        until = time.time() + 120
+        while time.time() < until:
+            if self.proc.poll() is not None:
+                raise AssertionError("%s ended at its start (exit %s); see %s-server.log"
+                                     % (self.name, self.proc.returncode, self.name))
+            try:
+                urllib.request.urlopen("http://127.0.0.1:%d/api/v1/server" % self.port, timeout=2)
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    break
+            except OSError:
+                pass
+            time.sleep(1)
+        else:
+            raise AssertionError(self.name + " did not answer within 120 s")
+        with open(os.path.join(self.data, "first-access-key.txt")) as f:
+            self.key = f.read().strip()
+        say("%s up: API %d, flows %d" % (self.name, self.port, self.flow_port))
+
+    def stop(self):
+        if self.proc is None or self.proc.poll() is not None:
+            return
+        os.killpg(self.proc.pid, signal.SIGTERM)
+        try:
+            self.proc.wait(30)
+        except subprocess.TimeoutExpired:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+            self.proc.wait(10)
+        say(self.name + " stopped")
+
+    def api(self, method, path, body=None, ok=(200, 201, 204)):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request("http://127.0.0.1:%d/api/v1%s" % (self.port, path), data=data,
+                                     method=method)
+        req.add_header("Authorization", "Bearer " + self.key)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                text = r.read().decode()
+                status = r.status
+        except urllib.error.HTTPError as e:
+            text = e.read().decode()
+            status = e.code
+        if status not in ok:
+            raise AssertionError("%s %s %s -> %d: %s" % (self.name, method, path, status, text[:800]))
+        return json.loads(text) if text.strip() else None
+
+    def deploy(self):
+        self.api("POST", "/draft/deploy", {})
+
+    def messages(self, node):
+        return self.api("GET", "/nodes/%s/messages?limit=50" % node)
+
+    def log(self, node):
+        return self.api("GET", "/log?nodeId=%s&limit=100" % node)
+
+
+def node(id, type, config=None, name=None):
+    return {"id": id, "name": name or id, "type": type, "config": config or {}}
+
+
+def line(id, a, b, output="out"):
+    return {"id": id, "from": {"nodeId": a, "output": output}, "to": {"nodeId": b}}
+
+
+def wait(what, check, seconds=60):
+    until = time.time() + seconds
+    last = None
+    while time.time() < until:
+        try:
+            last = check()
+            if last:
+                return last
+        except AssertionError as e:
+            last = e
+        time.sleep(0.5)
+    raise AssertionError("waited %d s for %s; last: %s" % (seconds, what, last))
+
+
+def status(server):
+    for s in server.api("GET", "/services/status"):
+        if s.get("type") == "bridge-pairing" or "bridge" in json.dumps(s):
+            say("%s pairing status: %s" % (server.name, json.dumps(s)[:600]))
+
+
+def main():
+    os.makedirs(WORK, exist_ok=True)
+    hq, branch = Server("hq"), Server("branch")
+    steps = []
+    try:
+        hq.start()
+        branch.start()
+        hq_id = hq.api("GET", "/server")["id"]
+        branch_id = branch.api("GET", "/server")["id"]
+        say("server ids: hq %s, branch %s" % (hq_id, branch_id))
+
+        # 1. hq listens
+        address = "ws://127.0.0.1:%d/bridge%s" % (hq.flow_port, PATH)
+        hq.api("PUT", "/draft/services/default/to-branch", {
+            "type": "bridge-pairing",
+            "settings": {"role": "LISTEN", "path": PATH, "address": address}})
+        hq.api("PUT", "/draft/flows/hq-in", {
+            "namespaceId": "default", "name": "From the branch",
+            "nodes": [
+                node("hq-orders", "bridge-in", {"pairing": "to-branch", "name": "orders",
+                                                "description": "New orders"}),
+                node("hq-seen", "debug", {"path": ""}),
+                node("hq-prices", "bridge-in", {"pairing": "to-branch", "name": "prices",
+                                                "description": "Answers with what it got"}),
+                node("hq-pass", "gate", {})],
+            "connections": [line("c1", "hq-orders", "hq-seen"), line("c2", "hq-prices", "hq-pass")],
+            "replyConnections": [{"id": "r1", "from": {"nodeId": "hq-pass", "output": "out"},
+                                  "to": {"nodeId": "hq-prices", "input": "reply"}}]})
+        hq.deploy()
+        hq.api("POST", "/nodes/hq-orders/actions/make-pairing-code", {})
+
+        def code():
+            for l in hq.log("hq-orders"):
+                t = l.get("text") or ""
+                if "mcb1:" in t:
+                    return t[t.index("mcb1:"):].split()[0]
+            return None
+        pairing_code = wait("the pairing code in hq's node log", code, 20)
+        say("pairing code made on hq (%d chars)" % len(pairing_code))
+        steps.append("pairing code made by a node action")
+
+        # 2. branch connects
+        branch.api("PUT", "/draft/services/default/to-hq", {
+            "type": "bridge-pairing", "settings": {"role": "CONNECT"}})
+        branch.api("PUT", "/services/default/to-hq/secrets/pairingCode", {"value": pairing_code})
+        branch.api("PUT", "/draft/flows/branch-out", {
+            "namespaceId": "default", "name": "To hq",
+            "nodes": [
+                node("b-send", "manual"),
+                node("b-orders", "bridge-out", {"pairing": "to-hq", "to": "orders",
+                                                "whenOffline": "wait"}),
+                node("b-ask", "manual"),
+                node("b-prices", "bridge-call", {"pairing": "to-hq", "to": "prices"}),
+                node("b-answer", "debug", {"path": ""})],
+            "connections": [line("c1", "b-send", "b-orders"), line("c2", "b-ask", "b-prices"),
+                            line("c3", "b-prices", "b-answer")]})
+        branch.deploy()
+        status(branch)
+
+        # 3. a send
+        branch.api("POST", "/nodes/b-send/trigger", {"payload": {"order": 1}})
+
+        def arrived(n):
+            def check():
+                got = hq.messages("hq-seen")
+                return got if len(got) >= n else None
+            return check
+        got = wait("the order on hq", arrived(1), 60)
+        first = json.dumps(got[0])
+        assert '"order": 1' in first or '"order":1' in first, first[:800]
+        assert branch_id in first and hq_id in first, "history lacks a server id: " + first[:1500]
+        say("send: arrived on hq, history names both servers")
+        steps.append("send: arrived once, with the payload and both servers' hops")
+        status(hq)
+        status(branch)
+
+        # 4. a call
+        branch.api("POST", "/nodes/b-ask/trigger", {"payload": {"item": "tea"}})
+        answer = wait("the answer on branch",
+                      lambda: branch.messages("b-answer") or None, 60)
+        assert "tea" in json.dumps(answer[0]), json.dumps(answer[0])[:800]
+        say("call: answered")
+        steps.append("call: answered through Bridge In's reply connector")
+
+        # 5. offline: hq down, three sends wait, hq back, all three arrive once
+        hq.stop()
+        for i in (2, 3, 4):
+            branch.api("POST", "/nodes/b-send/trigger", {"payload": {"order": i}})
+        time.sleep(3)
+        hq.start()
+        got = wait("the three waiting orders on hq", arrived(4), 120)
+        orders = sorted(json.loads(json.dumps(m))["input"]["payload"]["order"] for m in got
+                        if isinstance(m.get("input", {}).get("payload"), dict))
+        assert orders == [1, 2, 3, 4], "orders on hq: %s" % orders
+        say("offline: the three waiting orders arrived after hq's restart, each once")
+        steps.append("offline: 3 sends waited while hq was down, arrived once each after its restart")
+        status(hq)
+        status(branch)
+        say("PROOF PASSED: " + "; ".join(steps))
+        return 0
+    except Exception as e:  # report, then stop both in finally
+        say("PROOF FAILED after %d step(s) (%s): %s: %s"
+            % (len(steps), "; ".join(steps) or "none", type(e).__name__, e))
+        for s in (hq, branch):
+            try:
+                if s.proc and s.proc.poll() is None:
+                    status(s)
+            except Exception:
+                pass
+        return 1
+    finally:
+        branch.stop()
+        hq.stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
