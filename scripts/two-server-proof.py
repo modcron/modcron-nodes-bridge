@@ -75,7 +75,9 @@ class Server:
              "--modcron.data-dir=" + self.data, "--modcron.plugins.downloads=false",
              "--modcron.installation-statistics.never=true",
              "--modcron.public-url=http://127.0.0.1:%d" % self.port],
-            stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+            # test servers are never counted as installations, nor carry an id to the catalogue
+            env=dict(os.environ, MODCRON_INSTALLATION_STATISTICS_NEVER="true"))
         until = time.time() + 120
         while time.time() < until:
             if self.proc.poll() is not None:
