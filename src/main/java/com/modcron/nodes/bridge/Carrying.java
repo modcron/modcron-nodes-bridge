@@ -72,8 +72,19 @@ final class Carrying {
   static List<Frame.Hop> history(Message message, String serverId, String serverName) {
     List<Frame.Hop> hops = new ArrayList<>();
     for (Hop hop : message.history()) {
-      // Node API 0.10: a hop carries the server it was made on (hop.serverId(), serverName())
-      hops.add(new Frame.Hop(serverId, serverName, Frame.Kind.SERVER, hop.nodeName(), hop.at()));
+      // a hop made elsewhere (brought in) keeps the server or app it was made on, and its kind,
+      // which the arrival wrote as the hop's type; a hop made here says this server
+      boolean elsewhere = hop.serverId() != null && !hop.serverId().isBlank()
+          && !hop.serverId().equals(serverId);
+      if (elsewhere) {
+        Frame.Kind kind = Frame.Kind.APP.wire().equals(hop.nodeTypeId())
+            ? Frame.Kind.APP : Frame.Kind.SERVER;
+        hops.add(new Frame.Hop(hop.serverId(),
+            hop.serverName() == null ? hop.serverId() : hop.serverName(), kind, hop.nodeName(),
+            hop.at()));
+      } else {
+        hops.add(new Frame.Hop(serverId, serverName, Frame.Kind.SERVER, hop.nodeName(), hop.at()));
+      }
     }
     return hops;
   }

@@ -722,8 +722,9 @@ public final class StandInServer implements AutoCloseable {
       // newMessage(Incoming): a new local id, the same trace, the hops it made, then its own hop
       List<Hop> history = new ArrayList<>();
       for (Frame.Hop hop : arrival.history()) {
-        history.add(new Hop(hop.id() + "/" + hop.node(), hop.node(), "far", "", hop.at(), null,
-            Set.of(), 5, Map.of()));
+        // as the engine's adapter: the hop keeps the server or app it was made on, its kind as type
+        history.add(new Hop(hop.node(), hop.node(), hop.kind().wire(), "", hop.at(), null,
+            Set.of(), 5, Map.of(), null, hop.id(), hop.name()));
       }
       Map<String, Attachment> attachments = new LinkedHashMap<>();
       for (Attached a : arrival.attachments()) {

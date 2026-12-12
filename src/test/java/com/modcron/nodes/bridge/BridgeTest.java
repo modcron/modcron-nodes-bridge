@@ -5,11 +5,17 @@ import static com.modcron.nodes.bridge.TwoServers.await;
 import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.modcron.bridge.protocol.Frame;
+import com.modcron.node.Hop;
 import com.modcron.node.Message;
+import com.modcron.nodes.bridge.standin.StandInMessage;
 import com.modcron.nodes.bridge.standin.StandInNode;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -147,5 +153,27 @@ class BridgeTest {
 
   static List<Integer> range(int n) {
     return java.util.stream.IntStream.range(0, n).boxed().toList();
+  }
+
+  @Test
+  void carriedHopsKeepTheServerOrAppTheyWereMadeOn() {
+    Instant at = Instant.parse("2026-12-12T08:00:00Z");
+    List<Hop> way = List.of(
+        // brought in from an app, then from a third server, as the arrival writes them
+        new Hop("event signup", "event signup", "app", "", at, null, Set.of(), 5, Map.of(), null,
+            "app-1", "shop app"),
+        new Hop("s-out", "s-out", "server", "", at, null, Set.of(), 5, Map.of(), null,
+            "third", "south"),
+        // made here: this server's id, or none (a hop made before Node API 0.10)
+        new Hop("in", "in", "bridge-in", "out", at, null, Set.of(), 5, Map.of(), null,
+            "here", "north"),
+        new Hop("p", "p", "pass", "out", at, null, Set.of(), 5, Map.of()));
+    StandInMessage m = new StandInMessage("m-1", null, "t-1", json("{}"), Set.of(), 5, Map.of(),
+        null, way, null, 0);
+    assertThat(Carrying.history(m, "here", "north")).containsExactly(
+        new Frame.Hop("app-1", "shop app", Frame.Kind.APP, "event signup", at),
+        new Frame.Hop("third", "south", Frame.Kind.SERVER, "s-out", at),
+        new Frame.Hop("here", "north", Frame.Kind.SERVER, "in", at),
+        new Frame.Hop("here", "north", Frame.Kind.SERVER, "p", at));
   }
 }
