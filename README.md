@@ -60,12 +60,11 @@ refused in words; a server bridged to an app on the bridge library.
 the listening pairing at `/bridge/<path>`; Make pairing code refused to an Operate key and answering a Configure key,
 the code in no log; pairing with the pasted code (keys pinned in the service's own secrets); a send; a call answered
 through Bridge In's reply connector; with the listening server stopped, Error failing at once in words, Drop never
-delivered, and three Wait sends delivered once each after its restart.
+delivered, and three Wait sends delivered once each after its restart; the receiving server's message history
+showing the hops the message made on the sending server; the connecting server restarted with messages waiting.
 
-**Not yet tried on real servers:** attachments; Bridge Status; Unpair; a pairing with an app; the connecting server
-restarted; a busy or switched-off Bridge In (backpressure); the largest-message and window settings; `wss://` and a
-listener other than the standard one; long runs and cuts. Operate does not yet show the hops a message made on the
-other server (its history view is rebuilt from the local message log); the hops travel.
+**Not yet tried on real servers:** attachments; Bridge Status; Unpair; a pairing with an app; a busy or switched-off Bridge In (backpressure); the largest-message and window settings; `wss://` and a
+listener other than the standard one; long runs and cuts.
 
 ## Later
 
