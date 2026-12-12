@@ -157,7 +157,7 @@ class BridgeTest {
 
   @Test
   void carriedHopsKeepTheServerOrAppTheyWereMadeOn() {
-    Instant at = Instant.parse("2026-12-12T08:00:00Z");
+    Instant at = Instant.parse("2000-01-01T00:00:00Z");
     List<Hop> way = List.of(
         // brought in from an app, then from a third server, as the arrival writes them
         new Hop("event signup", "event signup", "app", "", at, null, Set.of(), 5, Map.of(), null,

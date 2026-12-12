@@ -1,6 +1,6 @@
 # 0002 An engine-free pairing core behind ports, bound to the engine by thin adapters
 
-**Status:** Accepted (11 Dec), on the Node API 0.10 review branches; supersedes [0001](0001-engine-pieces-behind-seams-until-node-api-0-10.md)
+**Status:** Accepted; supersedes [0001](0001-engine-pieces-behind-seams-until-node-api-0-10.md)
 
 **Context:** The pairing (keys, codes, sending in order within the window, intake with ids kept 24 hours, state and
 counts) is most of the plugin and most of its risk. The engine pieces it needs (a service endpoint and link, members,
