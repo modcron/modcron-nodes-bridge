@@ -325,13 +325,9 @@ def main():
         history = json.dumps(hq.api("GET", "/messages/%s" % hq.messages("hq-seen")[0]["messageId"])
                              .get("message", {}).get("history"))
         assert hq_id in history, "history lacks hq's own hop: " + history[:1000]
-        # The message debug view rebuilds the history from this server's own message log, so the
-        # hops a message made on the other server do not show there (core 7ed21270); the engine
-        # refuses a message brought in without history, so they did come. Said, not failed.
-        # TODO: once core's Operate shows a brought-in message's earlier hops (filed with
-        # flows-builder, 11 Dec), REQUIRE branch_id here again instead of noting it.
-        if branch_id not in history:
-            say("NOTE: branch's hops are not in Operate's view of the history (rebuilt from hq's own log)")
+        # the hops the message made on branch are brought in with it and shown here, each with
+        # branch's server id (core 74a01a4b, hops brought in)
+        assert branch_id in history, "history lacks branch's hops: " + history[:1000]
         branch.trigger("b-ask", {"item": "tea"})
         answer = wait("the answer on branch", lambda: branch.messages("b-answer") or None, 30)
         assert "tea" in json.dumps(answer[0]), json.dumps(answer[0])[:800]
