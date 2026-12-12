@@ -15,6 +15,11 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -114,6 +119,70 @@ class LoadTest {
       assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(100));
       assertThat(out.errors()).isEmpty();
     }
+  }
+
+  /**
+   * A later message whose arrival is looked at while an earlier one to the same name is being
+   * refused (busy) waits behind it, whichever thread gets there first: here the second message
+   * looks for its taker, the first is refused meanwhile and its worker ends, and only then does
+   * the second go on, the order a slow machine gave by chance (54 to 77 handed on before 50).
+   */
+  @Test
+  void aLaterMessageLookedAtWhileAnEarlierIsRefusedWaitsBehindIt() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
+          null));
+      s.pairAndStart();
+      CountDownLatch secondLooking = new CountDownLatch(1);
+      CountDownLatch firstRefusing = new CountDownLatch(1);
+      AtomicReference<Thread> refuser = new AtomicReference<>();
+      AtomicBoolean refusedOnce = new AtomicBoolean();
+      AtomicInteger looked = new AtomicInteger();
+      AtomicBoolean interleaved = new AtomicBoolean();
+      s.alpha.onTakers(() -> {
+        // only a message's arrival (not its worker, not the offers), and only the second's
+        if (!lookedAtOnArrival() || looked.incrementAndGet() != 2) {
+          return;
+        }
+        secondLooking.countDown();
+        try {
+          if (firstRefusing.await(10, TimeUnit.SECONDS)) {
+            Thread worker = refuser.get();
+            worker.join(Duration.ofSeconds(10)); // refused, held, and its worker ended
+            interleaved.set(!worker.isAlive());
+          }
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      });
+      s.alpha.busy(name -> {
+        if (!refusedOnce.compareAndSet(false, true)) {
+          return false;
+        }
+        refuser.set(Thread.currentThread());
+        try {
+          var _ = secondLooking.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        firstRefusing.countDown();
+        return true;
+      });
+      out.send(json("{\"n\": 0}"));
+      out.send(json("{\"n\": 1}"));
+      await(() -> s.alpha.arrived().size() == 2, Duration.ofSeconds(30), "both");
+      assertThat(interleaved).as("the second looked at while the first was refused").isTrue();
+      ReliabilityTest.sleep(500);
+      assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(2));
+      assertThat(out.errors()).isEmpty();
+    }
+  }
+
+  private static boolean lookedAtOnArrival() {
+    return StackWalker.getInstance().walk(frames -> frames.anyMatch(f ->
+        f.getClassName().equals("com.modcron.nodes.bridge.side.Intake")
+            && f.getMethodName().equals("complete")));
   }
 
   @Test

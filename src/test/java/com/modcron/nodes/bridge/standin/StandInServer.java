@@ -145,6 +145,7 @@ public final class StandInServer implements AutoCloseable {
   private final List<String> logLines = new CopyOnWriteArrayList<>();
   private final Set<String> disabled = ConcurrentHashMap.newKeySet();
   private volatile Predicate<String> busy = n -> false;
+  private volatile Runnable onTakers = () -> {};
   private volatile com.modcron.node.NodeMemory memory = com.modcron.node.NodeMemory.UNCOUNTED;
   private volatile java.util.function.UnaryOperator<Side.Settings> tuning = s -> s;
   private ScheduledExecutorService timers;
@@ -319,6 +320,16 @@ public final class StandInServer implements AutoCloseable {
    */
   public void busy(Predicate<String> whichNames) {
     busy = whichNames;
+  }
+
+  /**
+   * Runs something each time a pairing reads what this server's Bridge Ins take, on the thread
+   * that reads: a test holds a thread there to force an interleaving.
+   *
+   * @param hook what runs
+   */
+  public void onTakers(Runnable hook) {
+    onTakers = hook;
   }
 
   /**
@@ -703,6 +714,7 @@ public final class StandInServer implements AutoCloseable {
 
     @Override
     public List<Taker> takers() {
+      onTakers.run();
       List<Taker> takers = new ArrayList<>();
       ins.forEach((id, config) -> {
         if (pairing.equals(config.pairing())) {

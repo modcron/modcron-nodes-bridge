@@ -222,7 +222,9 @@ final class Intake {
       } catch (Overloaded e) {
         inflow.skipping.add(id);
         if (frame instanceof Frame.Msg msg) {
-          inflow.heldAt.putIfAbsent(msg.to(), id);
+          synchronized (this) {
+            inflow.heldAt.putIfAbsent(msg.to(), id);
+          }
         }
         send(session, new Ack(id, Result.BUSY, "no room for its attachments now: "
             + e.getMessage()));
@@ -262,30 +264,32 @@ final class Intake {
       repeat(session, msg.id(), before);
       return;
     }
-    UUID heldAt = inflow.heldAt.get(msg.to());
-    if (heldAt != null) {
-      if (!heldAt.equals(msg.id())) {
-        release(msg.id());
-        send(session, new Ack(msg.id(), Result.BUSY, "held: an earlier message to '" + msg.to()
-            + "' waits"));
-        return;
-      }
-      inflow.heldAt.remove(msg.to());
-    }
-    if (taker(msg.to()).isEmpty()) {
-      release(msg.id());
-      inflow.heldAt.put(msg.to(), msg.id());
-      send(session, new Ack(msg.id(), Result.UNKNOWN_NAME, "nothing here takes '" + msg.to()
-          + "'"));
-      return;
-    }
+    boolean takes = taker(msg.to()).isPresent();
+    Ack refusal = null;
     synchronized (this) {
-      Worker worker = byName.computeIfAbsent(msg.to(), n -> new Worker());
-      worker.queue.add(new Work(session, msg, arrival, files));
-      if (!worker.running) {
-        worker.running = true;
-        workers.execute(worker);
+      // The name's hold is read and the message queued under the lock a worker holds the name
+      // and drops what is queued after a refused message under: a later message is queued before
+      // the refusal (and dropped, busy) or sees the hold (busy), never handed on ahead of it.
+      UUID heldAt = inflow.heldAt.get(msg.to());
+      if (heldAt != null && !heldAt.equals(msg.id())) {
+        refusal = new Ack(msg.id(), Result.BUSY, "held: an earlier message to '" + msg.to()
+            + "' waits");
+      } else if (!takes) {
+        inflow.heldAt.put(msg.to(), msg.id());
+        refusal = new Ack(msg.id(), Result.UNKNOWN_NAME, "nothing here takes '" + msg.to() + "'");
+      } else {
+        inflow.heldAt.remove(msg.to());
+        Worker worker = byName.computeIfAbsent(msg.to(), n -> new Worker());
+        worker.queue.add(new Work(session, msg, arrival, files));
+        if (!worker.running) {
+          worker.running = true;
+          workers.execute(worker);
+        }
       }
+    }
+    if (refusal != null) {
+      release(msg.id());
+      send(session, refusal);
     }
   }
 
@@ -437,20 +441,25 @@ final class Intake {
   /** Answers busy (or unknown-name) and holds the name until this message comes again. */
   private void hold(Session session, Frame.Msg msg, Result result, String words) {
     Inflow inflow = inflows.get(session);
-    if (inflow != null) {
-      inflow.heldAt.put(msg.to(), msg.id());
-    }
+    List<UUID> later = new ArrayList<>();
     synchronized (this) {
+      // held and dropped under one lock with complete's queueing: nothing later slips past
+      if (inflow != null) {
+        inflow.heldAt.put(msg.to(), msg.id());
+      }
       Worker worker = byName.get(msg.to());
       if (worker != null) {
-        for (Work later : worker.queue) {
-          if (later.session() == session) {
-            send(session, new Ack(later.msg().id(), Result.BUSY, "held: an earlier message to '"
-                + msg.to() + "' waits"));
+        for (Work w : worker.queue) {
+          if (w.session() == session) {
+            later.add(w.msg().id());
           }
         }
         dropQueued(worker, w -> w.session() == session);
       }
+    }
+    for (UUID id : later) {
+      send(session, new Ack(id, Result.BUSY, "held: an earlier message to '" + msg.to()
+          + "' waits"));
     }
     send(session, new Ack(msg.id(), result, words));
   }
