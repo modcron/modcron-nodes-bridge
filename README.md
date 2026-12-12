@@ -2,6 +2,9 @@
 
 **Work in progress: not released, not usable yet.**
 
+**Requires** a Modcron server with Node API 0.11 or newer (action answers: Make pairing code hands the code back
+only to whoever pressed it, and needs Configure).
+
 A Modcron plugin that joins a Modcron server to another Modcron server, or to an app using
 [Modcron Bridge for Java](https://github.com/modcron/modcron-bridge-java), by one paired, encrypted, reliable
 connection. The protocol is written down in that repository (`docs/protocol.md`).
@@ -46,7 +49,7 @@ install`) in the local Maven repository: `mvn verify`. The jar carries the bridg
 own package (`com.modcron.nodes.bridge.shaded.protocol`), as a server loads a plugin from its one jar.
 
 The pairing's logic is free of the engine and reaches it through one port, `SideHost` (see
-[docs/adr/0002](docs/adr/0002-engine-free-pairing-core-behind-ports.md)); `EngineSideHost` binds it to Node API 0.10.
+[docs/adr/0002](docs/adr/0002-engine-free-pairing-core-behind-ports.md)); `EngineSideHost` binds it to Node API 0.11.
 
 ## What has been proven, and what not yet
 

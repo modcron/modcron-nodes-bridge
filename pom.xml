@@ -22,7 +22,7 @@
     <maven.compiler.release>26</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- The Node API the plugin compiles against; the server provides it and Jackson at run time. -->
-    <modcron.node-api.version>0.10.0-SNAPSHOT</modcron.node-api.version>
+    <modcron.node-api.version>0.11.0-SNAPSHOT</modcron.node-api.version>
     <!-- The bridge protocol: the same jar the app library uses, so both sides speak one protocol. -->
     <modcron.bridge.version>0.1.0-SNAPSHOT</modcron.bridge.version>
     <jackson.version>3.1.8</jackson.version>
@@ -133,6 +133,8 @@
               <Modcron-Plugin-Name>${project.name}</Modcron-Plugin-Name>
               <Modcron-Plugin-Version>${project.version}</Modcron-Plugin-Version>
               <Modcron-Plugin-Repository>modcron/modcron-nodes-bridge</Modcron-Plugin-Repository>
+              <!-- also recorded by the Node API's processor (META-INF/modcron/node-api-version); said here too -->
+              <Modcron-Node-API-Version>${modcron.node-api.version}</Modcron-Node-API-Version>
             </manifestEntries>
           </archive>
         </configuration>
