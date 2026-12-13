@@ -1,6 +1,6 @@
 # Modcron Bridge nodes
 
-**Beta (0.1.0):** in the Modcron catalogue, not bundled in the image. Tried server to server; with an app so far
+**Beta (0.1.x):** in the Modcron catalogue, not bundled in the image. Tried server to server; with an app so far
 only against a stand-in (see "On two real servers" and "Not yet tried on real servers" below). Expect changes before 1.0.
 
 **Requires** a Modcron server with Node API 0.11 or newer (action answers: Make pairing code hands the code back
@@ -24,7 +24,8 @@ reaches it); the other connects (role *connect*). On the side that makes the cod
 the pairing in Operate › **Make pairing code** (it needs a Configure key): the code is shown once, only to you, valid
 10 minutes and usable once; the server keeps only a hash of it, and the node log says only that one was made.
 Paste it into the other side's pairing (*Pairing code*). An app always listens and makes its code in its own pairing
-page; paste it on the Modcron side. **Unpair** (the same menu) drops the keys and the connection.
+page; paste it on the Modcron side. **Unpair** (the same menu, also needing a Configure key) drops the keys and the
+connection.
 
 Every Bridge node's status line says its pairing's state: "Up: investor-site", "investor-site offline for 4 min, 120
 waiting", or the words of a refusal (another protocol version, a key not paired).
@@ -52,6 +53,11 @@ own package (`com.modcron.nodes.bridge.shaded.protocol`), as a server loads a pl
 The pairing's logic is free of the engine and reaches it through one port, `SideHost` (see
 [docs/adr/0002](docs/adr/0002-engine-free-pairing-core-behind-ports.md)); `EngineSideHost` binds it to Node API 0.11.
 
+### Building from source
+
+The tests use the bridge library's stand-in (`modcron-bridge` tests jar), which is not published: first run
+`mvn install` in modcron-bridge-java at the matching version, then build this plugin.
+
 ## What has been proven, and what not yet
 
 **On a stand-in engine** (`mvn verify`, 37 tests, `src/test/.../standin`): two servers bridged over real WebSockets
@@ -70,12 +76,16 @@ showing the hops the message made on the sending server; the connecting server r
 **Not yet tried on real servers:** attachments; Bridge Status; Unpair; a pairing with an app; a busy or switched-off Bridge In (backpressure); the largest-message and window settings; `wss://` and a
 listener other than the standard one; long runs and cuts.
 
-**Known in this release:** Unpair can be run with an Operate key, and on a strictly locked-down server; fixed in 0.1.1.
-
 ## Later
 
 - **Exactly once across a hard kill**, through an external id the engine remembers (a message brought in with the
   sender's id, refused as a repeat by the engine itself), instead of the `bridge-maybe-twice` tag.
+
+## Changes
+
+- **0.1.1:** Unpair needs a Configure key, as Make pairing code does; before, an Operate key could unpair.
+  An Unpair the server refuses answers with the refusal, in words, and the pairing stays; before, it answered as
+  done and only raised an alarm.
 
 ## Licence
 
