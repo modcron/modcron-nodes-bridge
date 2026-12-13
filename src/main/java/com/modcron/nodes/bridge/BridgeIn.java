@@ -123,6 +123,7 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
 
   /** Ends this node's pairing. */
   @ControlAction(value = "unpair", label = "Unpair",
+      level = ActionLevel.CONFIGURE,
       description = "Drops the pairing's keys and its connection; pair again with a new code.")
   public void unpair() {
     TriggerHost<Config> h = host;

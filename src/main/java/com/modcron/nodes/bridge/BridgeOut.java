@@ -115,6 +115,7 @@ public class BridgeOut implements ProcessNode<BridgeOut.Config> {
 
   /** Ends this node's pairing. */
   @ControlAction(value = "unpair", label = "Unpair",
+      level = ActionLevel.CONFIGURE,
       description = "Drops the pairing's keys and its connection; pair again with a new code.")
   public void unpair() {
     NodeHost<Config> h = host;
