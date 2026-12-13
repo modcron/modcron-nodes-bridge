@@ -1,6 +1,7 @@
 # Modcron Bridge nodes
 
-**Work in progress: not released, not usable yet.**
+**Beta (0.1.0):** in the Modcron catalogue, not bundled in the image. Tried server to server; with an app so far
+only against a stand-in (see "On two real servers" and "Not yet tried on real servers" below). Expect changes before 1.0.
 
 **Requires** a Modcron server with Node API 0.11 or newer (action answers: Make pairing code hands the code back
 only to whoever pressed it, and needs Configure).
@@ -68,6 +69,8 @@ showing the hops the message made on the sending server; the connecting server r
 
 **Not yet tried on real servers:** attachments; Bridge Status; Unpair; a pairing with an app; a busy or switched-off Bridge In (backpressure); the largest-message and window settings; `wss://` and a
 listener other than the standard one; long runs and cuts.
+
+**Known in this release:** Unpair can be run with an Operate key, and on a strictly locked-down server; fixed in 0.1.1.
 
 ## Later
 
