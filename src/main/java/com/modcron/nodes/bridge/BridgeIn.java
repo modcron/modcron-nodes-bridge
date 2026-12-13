@@ -121,11 +121,15 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
     return PairingActions.makeCode(h, h == null ? null : h.config().pairing());
   }
 
-  /** Ends this node's pairing. */
+  /**
+   * Ends this node's pairing.
+   *
+   * @throws NodeError if it could not be ended (the keys stay), in words
+   */
   @ControlAction(value = "unpair", label = "Unpair",
       level = ActionLevel.CONFIGURE,
       description = "Drops the pairing's keys and its connection; pair again with a new code.")
-  public void unpair() {
+  public void unpair() throws NodeError {
     TriggerHost<Config> h = host;
     PairingActions.unpair(h, h == null ? null : h.config().pairing());
   }

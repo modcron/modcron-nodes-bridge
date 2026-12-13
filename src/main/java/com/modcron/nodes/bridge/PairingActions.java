@@ -32,21 +32,23 @@ final class PairingActions {
   }
 
   /**
-   * Ends the node's pairing: the keys and the connection go.
+   * Ends the node's pairing: the keys and the connection go. A refusal (the key that asked may not
+   * configure, the secrets cannot be written) is the action's answer, in words; the keys stay.
    *
    * @param host the node's host, or null before it started
    * @param pairing the pairing's name
+   * @throws NodeError if the pairing could not be ended, in words
    */
-  static void unpair(NodeHost<?> host, String pairing) {
+  static void unpair(NodeHost<?> host, String pairing) throws NodeError {
     if (host == null) {
       return;
     }
     try {
       Pairings.current().side(host, pairing).unpair();
-      host.log().info("Unpaired '" + pairing + "': make a new pairing code to pair again.");
     } catch (NodeError e) {
       host.log().warn("Not unpaired: " + e.getMessage());
-      host.alarm("Not unpaired: " + e.getMessage());
+      throw new NodeError("Not unpaired: " + e.getMessage(), e);
     }
+    host.log().info("Unpaired '" + pairing + "': make a new pairing code to pair again.");
   }
 }

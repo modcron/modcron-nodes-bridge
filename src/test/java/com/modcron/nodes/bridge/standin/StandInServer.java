@@ -48,6 +48,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -331,6 +332,27 @@ public final class StandInServer implements AutoCloseable {
   public void onTakers(Runnable hook) {
     onTakers = hook;
   }
+
+  /**
+   * Makes every pairing's own secrets refuse to be written or deleted, as the engine refuses a key
+   * that may not configure; null writes them again.
+   *
+   * @param words the refusal's words, or null
+   */
+  public void refuseSecretWrites(String words) {
+    secretsRefusal = words;
+  }
+
+  /**
+   * {@return the names a pairing keeps in its own secrets, as they are on disk}
+   *
+   * @param pairing its name
+   */
+  public List<String> secretNames(String pairing) {
+    return new FileSecrets(dataDir.resolve("secrets").resolve(pairing + ".json")).names();
+  }
+
+  private volatile String secretsRefusal;
 
   /**
    * Changes how pairings started from now on run: shorter times, for tests.
@@ -853,7 +875,36 @@ public final class StandInServer implements AutoCloseable {
 
     @Override
     public OwnSecrets secrets() {
-      return secrets;
+      return new OwnSecrets() {
+        @Override
+        public Optional<String> get(String name) {
+          return secrets.get(name);
+        }
+
+        @Override
+        public void put(String name, String value) throws NodeError {
+          refuseIfSo();
+          secrets.put(name, value);
+        }
+
+        @Override
+        public boolean delete(String name) throws NodeError {
+          refuseIfSo();
+          return secrets.delete(name);
+        }
+
+        @Override
+        public List<String> names() {
+          return secrets.names();
+        }
+      };
+    }
+
+    private void refuseIfSo() throws NodeError {
+      String words = secretsRefusal;
+      if (words != null) {
+        throw new NodeError(words);
+      }
     }
 
     @Override

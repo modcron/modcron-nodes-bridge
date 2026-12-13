@@ -98,6 +98,11 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
     return id;
   }
 
+  /** {@return the node itself, started on this stand-in's host: to call its actions} */
+  public ProcessNode<C> instance() {
+    return node;
+  }
+
   /** {@return its config} */
   public C config() {
     return config;
