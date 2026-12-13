@@ -83,6 +83,7 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **0.1.2:** The jar carries the licence and notice in `META-INF`.
 - **0.1.1:** Unpair needs a Configure key, as Make pairing code does; before, an Operate key could unpair.
   An Unpair the server refuses answers with the refusal, in words, and the pairing stays; before, it answered as
   done and only raised an alarm.
