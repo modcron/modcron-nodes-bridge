@@ -86,7 +86,10 @@ class UsedCodeTest {
           app.pairingCode(URI.create("ws://127.0.0.1:" + app.port() + "/modcron-bridge"))));
       server.start();
       await(() -> TwoServers.up(server, "app"), Duration.ofSeconds(20), "paired");
+      // unpaired while Modcron is away: told while connected, Modcron would unpair too and stop dialling
+      server.stopPairing("app");
       app.bridge().unpair();
+      server.startPairing("app");
       await(() -> String.valueOf(server.statusText("app")).contains("is not paired with"),
           Duration.ofSeconds(20), "unknown key said as unknown: " + server.statusText("app"));
       assertThat(server.statusText("app")).doesNotContain("used");

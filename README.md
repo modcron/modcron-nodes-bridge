@@ -24,9 +24,12 @@ reaches it); the other connects (role *connect*). On the side that makes the cod
 the pairing in Operate › **Make pairing code** (it needs a Configure key): the code is shown once, only to you, valid
 10 minutes and usable once; the server keeps only a hash of it, and the node log says only that one was made.
 Paste it into the other side's pairing (*Pairing code*). An app always listens and makes its code in its own pairing
-page; paste it on the Modcron side. **Unpair** (the same menu) drops the keys and the connection; it needs a key that
-may change credentials, as the server's secrets page does: a Configure key, or while the server is locked down a
-whole-server key; a strictly locked-down server refuses it to every key.
+page; paste it on the Modcron side. **Unpair** (the same menu) tells a connected other side, which unpairs too, then
+drops the keys and the connection; it needs a key that may change credentials, as the server's secrets page does: a
+Configure key, or while the server is locked down a whole-server key; a strictly locked-down server refuses it to
+every key. A pairing the other side unpaired while connected drops its keys too and says so ("'investor-site'
+unpaired this pairing: make a new pairing code to pair again"). An unpaired connecting pairing stops dialling until a
+new code is made on it; messages waiting in its nodes' inboxes stay for the next pairing.
 
 Every Bridge node's status line says its pairing's state: "Up: investor-site", "investor-site offline for 4 min, 120
 waiting", or the words of a refusal (another protocol version, a key not paired). A pairing code that was already used or has
@@ -86,6 +89,9 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **Next:** Unpair tells a connected other side (`bye` with `unpaired`, library 0.2.0), which unpairs too; a pairing
+  the other side unpaired drops its keys and says so in its status line and in Bridge Status (state `unpaired`), also
+  after a restart; an unpaired connecting pairing stops dialling until a new code is made on it.
 - **0.3.0:** Bridge In has an Arrival details setting: None (as before, and what a saved Bridge In without it
   means), In $bridge (a JSON object payload gets the key `$bridge` with name, pairing, from, call, id and at) or
   Wrapped (the payload becomes those, with what was sent under `payload`). Bridge Out and Bridge Call remove a

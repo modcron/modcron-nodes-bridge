@@ -146,7 +146,8 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
    */
   @ControlAction(value = "unpair", label = "Unpair",
       level = ActionLevel.CREDENTIAL_UPKEEP,
-      description = "Drops the pairing's keys and its connection; pair again with a new code.")
+      description = "Tells a connected other side, which unpairs too, then drops the pairing's keys"
+          + " and its connection; pair again with a new code.")
   public void unpair() throws NodeError {
     TriggerHost<Config> h = host;
     PairingActions.unpair(h, h == null ? null : h.config().pairing());

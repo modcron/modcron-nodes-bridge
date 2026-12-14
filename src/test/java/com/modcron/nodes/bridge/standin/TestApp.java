@@ -104,6 +104,13 @@ public final class TestApp implements AutoCloseable {
   private final Path dataDir;
   private final Timing timing;
   private final List<Integer> notes = new CopyOnWriteArrayList<>();
+  private final java.util.concurrent.atomic.AtomicInteger accepted =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  /** {@return how many WebSocket connections the app has accepted since it was made} */
+  public int accepted() {
+    return accepted.get();
+  }
   private volatile Bridge bridge;
   private Tomcat tomcat;
   private int port;
@@ -223,6 +230,7 @@ public final class TestApp implements AutoCloseable {
       if (bridge == null) {
         return;
       }
+      app.accepted.incrementAndGet();
       socket.setMaxBinaryMessageBufferSize(70_000);
       Session session = bridge.accept(new Link() {
         @Override

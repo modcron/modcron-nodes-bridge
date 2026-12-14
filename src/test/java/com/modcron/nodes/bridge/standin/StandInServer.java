@@ -412,6 +412,13 @@ public final class StandInServer implements AutoCloseable {
   }
 
   private final Map<String, String> texts = new ConcurrentHashMap<>();
+  private final java.util.concurrent.atomic.AtomicInteger accepted =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  /** {@return how many WebSocket connections its bridge endpoint has accepted since it started} */
+  public int accepted() {
+    return accepted.get();
+  }
 
   /** {@return the port of its flows listener} */
   public int port() {
@@ -603,6 +610,7 @@ public final class StandInServer implements AutoCloseable {
         }
         return;
       }
+      server.accepted.incrementAndGet();
       session.setMaxBinaryMessageBufferSize(70_000);
       Connection connection = new Connection(session, path);
       session.getUserProperties().put("connection", connection);

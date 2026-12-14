@@ -9,6 +9,7 @@ import com.modcron.bridge.protocol.FrameCodec;
 import com.modcron.bridge.protocol.pairing.PairingCode;
 import com.modcron.bridge.protocol.pairing.PairingWords;
 import com.modcron.bridge.protocol.session.Connector;
+import com.modcron.bridge.protocol.session.Dialler;
 import com.modcron.bridge.protocol.session.Link;
 import com.modcron.bridge.protocol.session.Session;
 import com.modcron.bridge.protocol.session.SessionClosed;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
@@ -144,6 +146,10 @@ public final class Side implements AutoCloseable {
   private final Hello hello;
   private final Listener listener = new Listener();
   private volatile Connector connector;
+  private volatile boolean closed;
+  /** The host's dialler, kept open when dialling stops for an unpairing; closed with the side. */
+  private final Dialler undialler;
+  private final Dialler realDialler;
   private volatile Session current;
   private volatile Status status;
   private volatile Frame.Offers lastOffers;
@@ -182,6 +188,10 @@ public final class Side implements AutoCloseable {
         host.serverName(), SOFTWARE, settings.maxMessageBytes(), settings.windowBytes(), null);
     this.status = new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(),
         null);
+    Dialler dialler = host.dialler();
+    this.realDialler = dialler;
+    this.undialler = (address, openTimeout, inbound) -> dialler.dial(address, openTimeout,
+        inbound);
     var _ = scheduler.scheduleWithFixedDelay(this::tick, 1, 1, TimeUnit.SECONDS);
   }
 
@@ -195,15 +205,47 @@ public final class Side implements AutoCloseable {
    * and every Bridge Out and Bridge Call node has its handed-back messages offered again.
    */
   public void start() {
-    if (settings.role() == Role.CONNECT) {
-      connector = new Connector(address(), this::connecting, scheduler, new Random(),
-          host.dialler(), settings.firstBackoff(),
-          Connector.MAX_BACKOFF.compareTo(settings.firstBackoff()) > 0
-              ? Connector.MAX_BACKOFF : settings.firstBackoff(), Connector.OPEN_TIMEOUT);
-      connector.start();
+    Optional<PairingKeys.Unpaired> unpaired = keys.unpaired();
+    if (unpaired.isPresent()) {
+      // unpaired before this start: still said, and a connecting side does not dial
+      status = new Status(host.pairingName(), Status.State.UNPAIRED, null, unpaired.get().at(),
+          unpairedWords(unpaired.get().by()));
+    } else {
+      dial();
     }
     showStatus();
     offerAgainToSenders();
+  }
+
+  /** A connecting side starts dialling, unless it already is. */
+  private synchronized void dial() {
+    if (settings.role() != Role.CONNECT || connector != null || closed) {
+      return;
+    }
+    connector = new Connector(address(), this::connecting, scheduler, new Random(),
+        undialler, settings.firstBackoff(),
+        Connector.MAX_BACKOFF.compareTo(settings.firstBackoff()) > 0
+            ? Connector.MAX_BACKOFF : settings.firstBackoff(), Connector.OPEN_TIMEOUT);
+    connector.start();
+  }
+
+  /**
+   * A connecting side that holds neither a pinned key nor a pairing code stops dialling: no
+   * connection could pair. It dials again when a code is made here (a new pasted code starts a
+   * new side).
+   */
+  private synchronized void stopDialling() {
+    Connector running = connector;
+    connector = null;
+    if (running != null) {
+      running.close();
+    }
+  }
+
+  /** The words of an unpaired pairing: who unpaired it, and how to pair again. */
+  static String unpairedWords(String by) {
+    return (by == null ? "Unpaired here" : "'" + by + "' unpaired this pairing")
+        + ": make a new pairing code to pair again";
   }
 
   /** Has every Bridge Out and Bridge Call node offered its handed-back messages again. */
@@ -468,6 +510,7 @@ public final class Side implements AutoCloseable {
       case UP -> "Up: " + now.otherSide().name() + (waiting > 0 ? ", " + waiting + " waiting" : "");
       case STARTING -> settings.role() == Role.LISTEN && !keys.isPaired()
           ? "Waiting for the other side to pair" : "Starting";
+      case UNPAIRED -> now.reason();
       case DOWN -> now.reason() != null && !PairingWords.brief(now.reason()).equals(now.reason())
           ? PairingWords.brief(now.reason())
           : (now.otherSide() == null ? "The other side" : now.otherSide().name())
@@ -504,20 +547,34 @@ public final class Side implements AutoCloseable {
     if (session != null) {
       session.close("this side made a new pairing code: pair again");
     }
+    if (status.state() == Status.State.UNPAIRED) {
+      changed(new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(), null));
+    }
+    dial();
     return code;
   }
 
   /**
-   * Ends the pairing: drops the keys and the connection.
+   * Ends the pairing. A connected other side is told first ({@code bye} with {@code unpaired}),
+   * so that it unpairs too; then the keys go, and a connecting side stops dialling.
    *
-   * @throws NodeError if the keys cannot be dropped
+   * @throws NodeError if the keys cannot be dropped (then nothing was said: the pairing stays)
    */
   public void unpair() throws NodeError {
-    keys.unpair();
+    // the note goes first: secrets that refuse writes refuse here, before anything is said
+    keys.noteUnpairedHere();
     Session session = current;
-    if (session != null) {
-      session.close("the other side unpaired: pair again");
+    if (session != null && session.isOpen()) {
+      session.closeUnpaired("'" + host.serverName() + "' unpaired this pairing: make a new"
+          + " pairing code to pair again");
     }
+    keys.unpair();
+    if (session != null) {
+      session.close("unpaired here");
+    }
+    stopDialling();
+    changed(new Status(host.pairingName(), Status.State.UNPAIRED, status.otherSide(),
+        clock.instant(), unpairedWords(null)));
   }
 
   /**
@@ -605,6 +662,9 @@ public final class Side implements AutoCloseable {
     public void closed(Session session, String reason) {
       intake.closed(session);
       sending.detach(session);
+      if (session.otherSideUnpaired() && unpairedByTheOtherSide(session)) {
+        return;
+      }
       if (current == session) {
         current = null;
       } else if (current != null) {
@@ -621,6 +681,35 @@ public final class Side implements AutoCloseable {
             before.state() == Status.State.DOWN ? before.since() : clock.instant(), reason));
       }
     }
+  }
+
+  /**
+   * The other side said, over this open session, that it unpaired: unpairs here too while its key
+   * is still the pinned one, stops dialling and says so.
+   *
+   * @return whether this side unpaired now
+   */
+  private boolean unpairedByTheOtherSide(Session session) {
+    Hello other = session.otherHello();
+    try {
+      if (!keys.unpairIfPinned(session.otherStaticKey(), other.name())) {
+        return false;
+      }
+    } catch (NodeError e) {
+      host.log().warn("The other side unpaired, but this side cannot drop its keys: "
+          + e.getMessage());
+      return false;
+    }
+    if (current == session) {
+      current = null;
+    }
+    stopDialling();
+    host.log().info("'" + other.name() + "' unpaired this pairing: make a new pairing code to"
+        + " pair again.");
+    changed(new Status(host.pairingName(), Status.State.UNPAIRED,
+        new Status.OtherSide(other.kind().wire(), other.name(), other.id()), clock.instant(),
+        unpairedWords(other.name())));
+    return true;
   }
 
   // ---- the other side's offers, kept for when it is offline ----
@@ -653,9 +742,11 @@ public final class Side implements AutoCloseable {
 
   @Override
   public void close() {
-    if (connector != null) {
-      connector.close();
+    synchronized (this) {
+      closed = true;
     }
+    stopDialling();
+    realDialler.close();
     Session session = current;
     if (session != null) {
       session.close("this side is stopping");

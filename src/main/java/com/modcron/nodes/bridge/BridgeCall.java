@@ -132,7 +132,8 @@ public class BridgeCall implements ProcessNode<BridgeCall.Config> {
    */
   @ControlAction(value = "unpair", label = "Unpair",
       level = ActionLevel.CREDENTIAL_UPKEEP,
-      description = "Drops the pairing's keys and its connection; pair again with a new code.")
+      description = "Tells a connected other side, which unpairs too, then drops the pairing's keys"
+          + " and its connection; pair again with a new code.")
   public void unpair() throws NodeError {
     NodeHost<Config> h = host;
     PairingActions.unpair(h, h == null ? null : h.config().pairing());

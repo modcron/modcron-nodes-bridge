@@ -22,7 +22,8 @@ import java.util.Optional;
 /**
  * A pairing's keys, kept in the pairing service's own secrets: this side's key pair, the other
  * side's pinned public key, and the pairing code this side made and holds open. A code pasted into
- * the service's settings is used once: pasting a new one makes a new key pair.
+ * the service's settings is used once: pasting a new one makes a new key pair. After an unpairing
+ * it keeps a note of who unpaired and when, until a new code pairs again.
  */
 public final class PairingKeys implements Pairing {
   static final String OWN_KEY = "own-key";
@@ -33,6 +34,8 @@ public final class PairingKeys implements Pairing {
   static final String SPENT_CODE = "spent-code";
   /** The name this side put in the code it made: said where a new code is made. */
   static final String MAKER_NAME = "maker-name";
+  /** Who unpaired and when: "{@code <epoch millis>}", then the other side's name when it did. */
+  static final String UNPAIRED = "unpaired";
 
   private final OwnSecrets secrets;
   private final Clock clock;
@@ -70,6 +73,7 @@ public final class PairingKeys implements Pairing {
         newKeys();
         secrets.delete(OTHER_KEY);
         secrets.delete(OPEN_CODE);
+        secrets.delete(UNPAIRED);
         secrets.put(PASTED, mark);
       }
     }
@@ -102,6 +106,7 @@ public final class PairingKeys implements Pairing {
   public PairingCode make(URI address, String name) throws NodeError {
     X25519KeyPair keys = newKeys();
     secrets.delete(OTHER_KEY);
+    secrets.delete(UNPAIRED);
     PairingCode code = PairingCode.make(address, keys.publicKey(), name, clock.instant(), random);
     // only the code's expiry and a hash of its token are kept: the code itself goes to the maker
     secrets.put(OPEN_CODE, code.expires().toEpochMilli() + " " + hash(code.token()));
@@ -115,6 +120,69 @@ public final class PairingKeys implements Pairing {
    * @throws NodeError if the secrets cannot be written
    */
   public void unpair() throws NodeError {
+    forget(null);
+  }
+
+  /**
+   * Keeps the note that this side unpaired, before it says so: the keys stay until {@link
+   * #unpair}. Secrets that refuse writes refuse here, while nothing has changed yet.
+   *
+   * @throws NodeError if the secrets cannot be written
+   */
+  public void noteUnpairedHere() throws NodeError {
+    secrets.put(UNPAIRED, new Unpaired(null, clock.instant()).kept());
+  }
+
+  /**
+   * The other side said it has unpaired: ends the pairing here too, but only while its key is
+   * still the pinned one (a connection of an earlier pairing must not end a newer one).
+   *
+   * @param otherStaticKey the key of the side that said so
+   * @param otherName its name, kept in the note
+   * @return whether this side unpaired now
+   * @throws NodeError if the secrets cannot be written
+   */
+  public boolean unpairIfPinned(byte[] otherStaticKey, String otherName) throws NodeError {
+    Optional<String> pinned = secrets.get(OTHER_KEY);
+    if (pinned.isEmpty()
+        || !pinned.get().equals(Base64.getEncoder().encodeToString(otherStaticKey))) {
+      return false;
+    }
+    forget(otherName == null || otherName.isBlank() ? "the other side" : otherName);
+    return true;
+  }
+
+  /**
+   * {@return who unpaired this pairing and when, until a new code pairs again; empty when it was
+   * never unpaired or has paired since}
+   */
+  public Optional<Unpaired> unpaired() {
+    return secrets.get(UNPAIRED).flatMap(Unpaired::read);
+  }
+
+  /**
+   * A note of an unpairing.
+   *
+   * @param by the other side's name when it unpaired, or null when this side did
+   * @param at when
+   */
+  public record Unpaired(String by, Instant at) {
+    static Optional<Unpaired> read(String kept) {
+      String[] parts = kept.split(" ", 2);
+      if (!parts[0].matches("[0-9]{1,19}")) {
+        return Optional.empty();
+      }
+      return Optional.of(new Unpaired(parts.length == 2 ? parts[1] : null,
+          Instant.ofEpochMilli(Long.parseLong(parts[0]))));
+    }
+
+    String kept() {
+      return at.toEpochMilli() + (by == null ? "" : " " + by);
+    }
+  }
+
+  private void forget(String by) throws NodeError {
+    secrets.put(UNPAIRED, new Unpaired(by, clock.instant()).kept());
     secrets.delete(OWN_KEY);
     secrets.delete(OTHER_KEY);
     secrets.delete(OPEN_CODE);
@@ -163,7 +231,8 @@ public final class PairingKeys implements Pairing {
       // an expired code waits for the hello too: only its token says whether it was this code
       return open.get().isExpired(clock.instant()) ? new Verdict.Ask() : new Verdict.Make();
     }
-    if (pasted != null) {
+    // after an unpairing the code pasted earlier is spent: pairing again needs a new one
+    if (pasted != null && unpaired().isEmpty()) {
       if (!pasted.fingerprint().equals(Fingerprint.of(otherStaticKey))) {
         return new Verdict.Refuse("the other side's key does not match the pairing code: was the"
             + " code pasted for another side?");
@@ -209,6 +278,7 @@ public final class PairingKeys implements Pairing {
       secrets.put(SPENT_CODE, clock.instant().toEpochMilli() + " "
           + SpentCode.ofToken(otherHello.token(), clock.instant()).digest());
       secrets.delete(OPEN_CODE);
+      secrets.delete(UNPAIRED);
     } catch (NodeError e) {
       return "the other side cannot keep the pairing now: " + e.getMessage();
     }
@@ -230,6 +300,7 @@ public final class PairingKeys implements Pairing {
   public void paired(byte[] otherStaticKey, Hello otherHello) {
     try {
       secrets.put(OTHER_KEY, Base64.getEncoder().encodeToString(otherStaticKey));
+      secrets.delete(UNPAIRED);
     } catch (NodeError e) {
       throw new IllegalStateException("cannot keep the other side's key: " + e.getMessage(), e);
     }
