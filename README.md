@@ -90,6 +90,8 @@ listener other than the standard one; long runs and cuts.
   top-level `$bridge` key before sending. Bridge In no longer warns when nothing is connected to its reply
   connector: most only take what a Bridge Out sends, and a caller that waits is told in words when its time runs
   out.
+  A connecting pairing with no pairing code and no address yet shows "Not paired yet: paste a pairing code on this
+  service, or make one here" instead of failing, and connects within a few seconds once the code is set.
 - **0.2.0:** Unpair needs what changing a credential needs, so a locked-down server still lets a whole-server key
   unpair (a strictly locked-down one lets no key). Needs a server of Node API 0.13 or later.
 - **0.1.2:** The jar carries the licence and notice in `META-INF`.
