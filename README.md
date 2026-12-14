@@ -84,7 +84,7 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
-- **0.2.1:** Bridge In has an Arrival details setting: None (as before, and what a saved Bridge In without it
+- **0.3.0:** Bridge In has an Arrival details setting: None (as before, and what a saved Bridge In without it
   means), In $bridge (a JSON object payload gets the key `$bridge` with name, pairing, from, call, id and at) or
   Wrapped (the payload becomes those, with what was sent under `payload`). Bridge Out and Bridge Call remove a
   top-level `$bridge` key before sending. Bridge In no longer warns when nothing is connected to its reply
