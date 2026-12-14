@@ -134,7 +134,7 @@ public final class StandInServer implements AutoCloseable {
   private final String name;
   private final Path dataDir;
   private final String serverId;
-  private final Clock clock = Clock.systemUTC();
+  private final MovableClock clock = new MovableClock();
   private final AtomicLong ids = new AtomicLong();
   private final Map<String, BridgePairing> pairings = new LinkedHashMap<>();
   private final Map<String, StandInNode<?>> senders = new LinkedHashMap<>();
@@ -184,6 +184,11 @@ public final class StandInServer implements AutoCloseable {
   /** {@return its id} */
   public String serverId() {
     return serverId;
+  }
+
+  /** {@return this server's clock, which a test can move forward} */
+  public MovableClock clock() {
+    return clock;
   }
 
   Path dataDir() {

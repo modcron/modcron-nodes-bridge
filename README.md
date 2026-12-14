@@ -29,7 +29,9 @@ may change credentials, as the server's secrets page does: a Configure key, or w
 whole-server key; a strictly locked-down server refuses it to every key.
 
 Every Bridge node's status line says its pairing's state: "Up: investor-site", "investor-site offline for 4 min, 120
-waiting", or the words of a refusal (another protocol version, a key not paired).
+waiting", or the words of a refusal (another protocol version, a key not paired). A pairing code that was already used or has
+expired is said so, on the side that pasted it: "Pairing code already used or expired: make a new one on 'investor-site'
+and paste it again". It is one status, not one per retry.
 
 ## Delivery
 

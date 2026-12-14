@@ -47,4 +47,5 @@ _Avoid_: mock, fake engine
 Server API (pairing, send, call, offline under Wait, Drop and Error across a restart); both stopped in every case.
 
 **Pairing code (as kept)** — Made by Make pairing code (a Configure action) and handed to the one who asked alone, as a
-secret answer; the making side keeps only its expiry and a hash of its token, in the service's own secrets.
+secret answer; the making side keeps only its expiry and a hash of its token, in the service's own secrets. Once spent,
+the hash is kept 24 hours, so a second paste is told "already used or has expired".

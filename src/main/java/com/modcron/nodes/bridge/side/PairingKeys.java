@@ -5,6 +5,8 @@ import com.modcron.bridge.protocol.Frame.Hello;
 import com.modcron.bridge.protocol.noise.X25519KeyPair;
 import com.modcron.bridge.protocol.pairing.Fingerprint;
 import com.modcron.bridge.protocol.pairing.PairingCode;
+import com.modcron.bridge.protocol.pairing.PairingWords;
+import com.modcron.bridge.protocol.pairing.SpentCode;
 import com.modcron.bridge.protocol.session.Pairing;
 import com.modcron.node.NodeError;
 import com.modcron.node.OwnSecrets;
@@ -27,6 +29,10 @@ public final class PairingKeys implements Pairing {
   static final String OTHER_KEY = "other-key";
   static final String OPEN_CODE = "open-code";
   static final String PASTED = "pasted-code";
+  /** What is kept of the last code spent: when, and a digest of its token (never the token). */
+  static final String SPENT_CODE = "spent-code";
+  /** The name this side put in the code it made: said where a new code is made. */
+  static final String MAKER_NAME = "maker-name";
 
   private final OwnSecrets secrets;
   private final Clock clock;
@@ -99,6 +105,7 @@ public final class PairingKeys implements Pairing {
     PairingCode code = PairingCode.make(address, keys.publicKey(), name, clock.instant(), random);
     // only the code's expiry and a hash of its token are kept: the code itself goes to the maker
     secrets.put(OPEN_CODE, code.expires().toEpochMilli() + " " + hash(code.token()));
+    secrets.put(MAKER_NAME, name);
     return code;
   }
 
@@ -149,13 +156,12 @@ public final class PairingKeys implements Pairing {
     if (pinned.isPresent()) {
       return pinned.get().equals(Base64.getEncoder().encodeToString(otherStaticKey))
           ? new Verdict.Pinned()
-          : new Verdict.Refuse("not paired with this side: pair again");
+          : unknownKey();
     }
     Optional<OpenCode> open = openCode();
     if (open.isPresent()) {
-      return open.get().isExpired(clock.instant())
-          ? new Verdict.Refuse("this pairing code was used or has expired: make a new one")
-          : new Verdict.Make();
+      // an expired code waits for the hello too: only its token says whether it was this code
+      return open.get().isExpired(clock.instant()) ? new Verdict.Ask() : new Verdict.Make();
     }
     if (pasted != null) {
       if (!pasted.fingerprint().equals(Fingerprint.of(otherStaticKey))) {
@@ -164,23 +170,60 @@ public final class PairingKeys implements Pairing {
       }
       return new Verdict.Paste(pasted.token());
     }
-    return new Verdict.Refuse("not paired with this side: pair again");
+    return unknownKey();
+  }
+
+  /** A key this side does not hold: with a code to tell apart it waits for the hello, else refuses at once. */
+  private Verdict unknownKey() {
+    return spent().isPresent() ? new Verdict.Ask() : new Verdict.Refuse(PairingWords.NOT_PAIRED);
+  }
+
+  @Override
+  public String refuseUnknown(byte[] otherStaticKey, Hello otherHello) {
+    String token = otherHello.token();
+    if (token == null) {
+      return PairingWords.notPaired(otherHello.name());
+    }
+    String maker = secrets.get(MAKER_NAME).orElse("the side that made it");
+    Optional<OpenCode> open = openCode();
+    if (open.isPresent() && open.get().isExpired(clock.instant()) && open.get().tokenMatches(token)) {
+      return PairingWords.usedOrExpired(maker);
+    }
+    if (spent().map(code -> code.matches(token, clock.instant())).orElse(false)) {
+      return PairingWords.usedOrExpired(maker);
+    }
+    return PairingWords.notIssuedHere(maker);
   }
 
   @Override
   public String acceptToken(byte[] otherStaticKey, Hello otherHello) {
     Optional<OpenCode> open = openCode();
-    if (open.isEmpty() || open.get().isExpired(clock.instant())
-        || !open.get().tokenMatches(otherHello.token())) {
-      return "this pairing code was used or has expired: make a new one";
+    if (open.isEmpty() || !open.get().tokenMatches(otherHello.token())) {
+      return refuseUnknown(otherStaticKey, otherHello);
+    }
+    if (open.get().isExpired(clock.instant())) {
+      return PairingWords.usedOrExpired(secrets.get(MAKER_NAME).orElse("the side that made it"));
     }
     try {
       secrets.put(OTHER_KEY, Base64.getEncoder().encodeToString(otherStaticKey));
+      secrets.put(SPENT_CODE, clock.instant().toEpochMilli() + " "
+          + SpentCode.ofToken(otherHello.token(), clock.instant()).digest());
       secrets.delete(OPEN_CODE);
     } catch (NodeError e) {
       return "the other side cannot keep the pairing now: " + e.getMessage();
     }
     return null;
+  }
+
+  private Optional<SpentCode> spent() {
+    return secrets.get(SPENT_CODE).flatMap(kept -> {
+      String[] parts = kept.split(" ", 2);
+      if (parts.length != 2 || !parts[0].matches("[0-9]{1,19}")) {
+        return Optional.empty();
+      }
+      SpentCode code = new SpentCode(parts[1], Instant.ofEpochMilli(Long.parseLong(parts[0])));
+      return code.isKept(clock.instant()) ? Optional.of(code) : Optional.empty();
+    });
   }
 
   @Override

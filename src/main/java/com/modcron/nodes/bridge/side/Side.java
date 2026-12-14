@@ -7,6 +7,7 @@ import com.modcron.bridge.protocol.Frame.Hello;
 import com.modcron.bridge.protocol.Frame.Kind;
 import com.modcron.bridge.protocol.FrameCodec;
 import com.modcron.bridge.protocol.pairing.PairingCode;
+import com.modcron.bridge.protocol.pairing.PairingWords;
 import com.modcron.bridge.protocol.session.Connector;
 import com.modcron.bridge.protocol.session.Link;
 import com.modcron.bridge.protocol.session.Session;
@@ -467,7 +468,9 @@ public final class Side implements AutoCloseable {
       case UP -> "Up: " + now.otherSide().name() + (waiting > 0 ? ", " + waiting + " waiting" : "");
       case STARTING -> settings.role() == Role.LISTEN && !keys.isPaired()
           ? "Waiting for the other side to pair" : "Starting";
-      case DOWN -> (now.otherSide() == null ? "The other side" : now.otherSide().name())
+      case DOWN -> now.reason() != null && !PairingWords.brief(now.reason()).equals(now.reason())
+          ? PairingWords.brief(now.reason())
+          : (now.otherSide() == null ? "The other side" : now.otherSide().name())
           + " offline for " + ago(now.since()) + ", " + waiting + " waiting"
           + (now.reason() == null ? "" : ": " + now.reason());
     };
