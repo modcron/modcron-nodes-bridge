@@ -30,7 +30,7 @@ class LoadTest {
   @Test
   void a16MibAttachmentCrossesWholeAndAnAnswerCarriesOneBack() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null),
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null, null),
           (m, reply) -> reply.answer(m.withPayload(json("{\"got\": "
               + m.attachments().get("data.bin").size() + "}")).withoutAttachment("data.bin")
               .withAttachment("receipt.txt", "text/plain", "thanks".getBytes(
@@ -57,7 +57,7 @@ class LoadTest {
   @Test
   void aMessageLargerThanTheOtherSideTakesIsAnErrorInWords() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "files", null,
           null));
       s.pairAndStart();
@@ -78,7 +78,7 @@ class LoadTest {
   @Test
   void aPayloadOverTheJsonLimitIsRefusedInWordsBeforeItIsSent() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "files", null,
           null));
       s.pairAndStart();
@@ -94,7 +94,7 @@ class LoadTest {
   @Test
   void aSlowReceiverAndASwitchedOffBridgeInHoldMessagesBackInOrder() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
           null));
       s.pairAndStart();
@@ -130,7 +130,7 @@ class LoadTest {
   @Test
   void aLaterMessageLookedAtWhileAnEarlierIsRefusedWaitsBehindIt() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
           null));
       s.pairAndStart();
@@ -190,7 +190,7 @@ class LoadTest {
     try (TwoServers s = new TwoServers(dir)) {
       BoundedMemory memory = new BoundedMemory(20L << 20);
       s.alpha.memory(memory);
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "files", null,
           null));
       // a window wide enough for all three at once, so the memory is what holds them back

@@ -34,7 +34,7 @@ class BridgeInCheckTest {
   @Test
   void aBridgeInWithNothingOnItsReplyChecksClean() {
     // most Bridge Ins only take what a Bridge Out sends; a caller that waits is told in words
-    BridgeIn.Config config = new BridgeIn.Config("to-alpha", "orders", null, null);
+    BridgeIn.Config config = new BridgeIn.Config("to-alpha", "orders", null, null, null);
     assertThat(NOTHING_CONNECTED.replyConnected()).isFalse();
     assertThat(new BridgeIn().validate(config, NOTHING_CONNECTED)).isEmpty();
   }

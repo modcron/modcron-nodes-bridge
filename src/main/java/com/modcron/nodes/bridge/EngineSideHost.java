@@ -19,6 +19,7 @@ import com.modcron.node.NodeMemory;
 import com.modcron.node.OwnSecrets;
 import com.modcron.nodes.bridge.side.Answering;
 import com.modcron.nodes.bridge.side.Arrival;
+import com.modcron.nodes.bridge.side.ArrivalDetails;
 import com.modcron.nodes.bridge.side.NotTaken;
 import com.modcron.nodes.bridge.side.SideHost;
 import com.modcron.nodes.bridge.side.Status;
@@ -233,7 +234,7 @@ final class EngineSideHost implements SideHost {
     JsonNode example = shown.path("example");
     return new Taker(member.nodeId(), shown.path("name").asString("").strip(),
         shown.path("description").asString(""), example.isMissingNode() ? null : example,
-        member.enabled());
+        member.enabled(), ArrivalDetails.of(shown.path("arrivalDetails").asString("")));
   }
 
   @Override

@@ -21,7 +21,7 @@ class OfflineTest {
   @Test
   void waitDropAndErrorForBridgeOut() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       StandInNode<?> waiting = s.beta.out("wait", new BridgeOut.Config("to-alpha", "orders",
           "wait", null));
       StandInNode<?> dropping = s.beta.out("drop", new BridgeOut.Config("to-alpha", "orders",
@@ -61,7 +61,7 @@ class OfflineTest {
   @Test
   void bridgeCallErrorsByDefaultAndCanWaitWithinItsTimeLimit() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "echo", null, null),
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "echo", null, null, null),
           (m, reply) -> reply.answer(m));
       StandInNode<?> byDefault = s.beta.call("default", new BridgeCall.Config("to-alpha", "echo",
           null, null, Duration.ofSeconds(30)));
@@ -94,7 +94,7 @@ class OfflineTest {
   void theSendingServerRestartedWithMessagesWaitingAndItsPairingStartingLateSendsThemAll()
       throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       StandInNode<?> waiting = s.beta.out("wait", new BridgeOut.Config("to-alpha", "orders",
           "wait", null));
       s.pairAndStart();
@@ -119,7 +119,7 @@ class OfflineTest {
   @Test
   void outcomesWhoseNudgeWasRefusedAreTakenByTheNextTick() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders",
           "wait", null));
       s.pairAndStart();
@@ -142,7 +142,7 @@ class OfflineTest {
   @Test
   void aSweptMessageThatCannotBeGivenNowWaitsAndGoesLater() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders",
           "wait", null));
       s.pairAndStart();

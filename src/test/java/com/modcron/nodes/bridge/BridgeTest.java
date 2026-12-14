@@ -26,9 +26,10 @@ class BridgeTest {
   @Test
   void eventsGoBothWaysInOrderOnceEach() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", "Orders from beta", null),
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", "Orders from beta", null, null),
           (m, r) -> {});
-      s.beta.in("b-in", new BridgeIn.Config("to-alpha", "invoices", "Invoices from alpha", null),
+      s.beta.in("b-in", new BridgeIn.Config("to-alpha", "invoices", "Invoices from alpha",
+          null, null),
           (m, r) -> {});
       StandInNode<?> toAlpha = s.beta.out("b-out",
           new BridgeOut.Config("to-alpha", "orders", null, null));
@@ -58,7 +59,7 @@ class BridgeTest {
   @Test
   void aCallIsAnsweredFromTheOtherServer() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "double", "Doubles n", null),
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "double", "Doubles n", null, null),
           (m, reply) -> reply.answer(m.withPayload(json("{\"twice\": "
               + m.payload().get("n").asInt() * 2 + "}"))));
       StandInNode<?> call = s.beta.call("b-call",
@@ -78,7 +79,7 @@ class BridgeTest {
   @Test
   void aCallToABridgeInThatNeverAnswersSaysToCheckItsReplyConnector() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "silent", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "silent", null, null, null), (m, r) -> {});
       StandInNode<?> call = s.beta.call("b-call",
           new BridgeCall.Config("to-alpha", "silent", null, null, Duration.ofSeconds(1)));
       s.pairAndStart();
@@ -92,7 +93,7 @@ class BridgeTest {
   @Test
   void aNameTheOtherSideDoesNotTakeIsAnErrorInWords() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "invite", null,
           null));
       s.pairAndStart();
@@ -127,7 +128,7 @@ class BridgeTest {
   @Test
   void dropDownsOfferWhatTheOtherSideTakesAndTheLastListWhenItIsOffline() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", "Takes an order", null),
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", "Takes an order", null, null),
           (m, r) -> {});
       s.pairAndStart();
       await(() -> !TwoServers.side(s.beta, "to-alpha").choices("to").isEmpty(), Duration.ofSeconds(5),

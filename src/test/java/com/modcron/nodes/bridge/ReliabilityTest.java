@@ -41,12 +41,14 @@ class ReliabilityTest {
       s.beta.tune(t -> t.times(FAST, Duration.ofMillis(50), Duration.ofMillis(100)));
       Map<String, StandInNode<?>> outs = new LinkedHashMap<>();
       for (String name : List.of("orders", "stock")) {
-        s.alpha.in("in-" + name, new BridgeIn.Config("to-beta", name, null, null), (m, r) -> {});
+        s.alpha.in("in-" + name, new BridgeIn.Config("to-beta", name, null, null, null),
+            (m, r) -> {});
         outs.put(name, s.beta.out("out-" + name,
             new BridgeOut.Config("to-alpha", name, null, null)));
       }
       for (String name : List.of("invoices", "refunds")) {
-        s.beta.in("in-" + name, new BridgeIn.Config("to-alpha", name, null, null), (m, r) -> {});
+        s.beta.in("in-" + name, new BridgeIn.Config("to-alpha", name, null, null, null),
+            (m, r) -> {});
         outs.put(name, s.alpha.out("out-" + name,
             new BridgeOut.Config("to-beta", name, null, null)));
       }

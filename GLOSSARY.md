@@ -4,6 +4,14 @@ The bridge's own words (side, pairing, pairing code, offer, event, call, acknowl
 defined in `modcron-bridge-java`'s GLOSSARY.md. Modcron's words (node, flow, inbox, service, trigger, reply connector)
 in Modcron's. Terms only this plugin uses:
 
+**Arrival details** — What a Bridge In can add to a message that arrives: the name it was sent to, the pairing's
+name, who sent it (`from`: app or server, and the other side's name), whether it is a call, the Bridge message's id
+and its arrival time. Chosen per Bridge In: **None** (default; the payload arrives as sent), **In $bridge** (a JSON
+object payload gets the key `$bridge`; any other payload arrives as sent) or **Wrapped** (the payload becomes the
+details, with what was sent under `payload`). Bridge Out and Bridge Call remove a top-level `$bridge` key from an
+object payload before sending, so it never goes back.
+_Avoid_: metadata, envelope
+
 **Bridge pairing** — The service type holding one pairing: its role (listen or connect), its path or address, the
 other side's pinned key and the last offers it gave. Nodes pick it by name.
 _Avoid_: connection (in prose), link

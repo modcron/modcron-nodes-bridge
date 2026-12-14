@@ -38,6 +38,7 @@ final class Intake {
   private final Sending sending;
   private final Counts counts;
   private final ExecutorService workers;
+  private final java.time.Clock clock;
   private final long maxMessageBytes;
   private final Map<String, Worker> byName = new HashMap<>();
   private final Map<Session, Inflow> inflows = new ConcurrentHashMap<>();
@@ -93,13 +94,14 @@ final class Intake {
   }
 
   Intake(SideHost host, IdBook seen, Sending sending, Counts counts, ExecutorService workers,
-      long maxMessageBytes) {
+      long maxMessageBytes, java.time.Clock clock) {
     this.host = host;
     this.seen = seen;
     this.sending = sending;
     this.counts = counts;
     this.workers = workers;
     this.maxMessageBytes = maxMessageBytes;
+    this.clock = clock;
   }
 
   /**
@@ -371,7 +373,14 @@ final class Intake {
           + " this server stopped: handed on again, tagged " + MAYBE_TWICE + "=" + msg.id()
           + ", as the flow may not have it.");
     }
-    Arrival arrival = new Arrival(msg.id(), msg.to(), msg.payload(), tags, msg.priority(),
+    JsonNode payload = msg.payload();
+    Taker chosen = taker.get();
+    if (chosen.details() != ArrivalDetails.NONE) {
+      var other = session.otherHello();
+      payload = chosen.details().apply(payload, msg.to(), host.pairingName(),
+          other.kind().wire(), other.name(), msg.call(), msg.id(), clock.instant());
+    }
+    Arrival arrival = new Arrival(msg.id(), msg.to(), payload, tags, msg.priority(),
         msg.traceId(), msg.history(), work.files());
     // The id is on disk as being handed on BEFORE the engine gets the message. When it cannot be
     // recorded (a full disk), nothing is handed on: busy, in words, and the other side sends it
@@ -385,7 +394,7 @@ final class Intake {
       return;
     }
     try {
-      host.hand(taker.get(), arrival, left, msg.call() ? answering(msg.id()) : null);
+      host.hand(chosen, arrival, left, msg.call() ? answering(msg.id()) : null);
     } catch (NotTaken e) {
       if (e.result() == Result.BUSY) {
         notTaken(msg.id());

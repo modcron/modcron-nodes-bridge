@@ -11,6 +11,7 @@ import tools.jackson.databind.JsonNode;
  * @param description shown to the other side
  * @param example an example payload, or null
  * @param enabled false while the node is disabled: offered all the same, answered busy
+ * @param details what the node adds to what arrives
  */
 public record Taker(String memberId, String name, String description, JsonNode example,
-    boolean enabled) {}
+    boolean enabled, ArrivalDetails details) {}

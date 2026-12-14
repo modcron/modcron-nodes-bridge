@@ -175,7 +175,8 @@ public final class Side implements AutoCloseable {
     this.lastOffers = readOffers(data.resolve("offers.json"));
     this.sending = new Sending(clock, scheduler, firstSent, this::recorded,
         out -> host.offerAgain(out.memberId()), settings.firstBusyWait(), host.log()::warn);
-    this.intake = new Intake(host, seen, sending, counts, workers, settings.maxMessageBytes());
+    this.intake = new Intake(host, seen, sending, counts, workers,
+        settings.maxMessageBytes(), clock);
     this.hello = new Hello(Session.PROTOCOL_VERSION, Kind.SERVER, host.serverId(),
         host.serverName(), SOFTWARE, settings.maxMessageBytes(), settings.windowBytes(), null);
     this.status = new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(),

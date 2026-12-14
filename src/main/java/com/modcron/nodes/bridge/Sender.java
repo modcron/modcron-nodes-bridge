@@ -6,6 +6,7 @@ import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
 import com.modcron.node.Outputs;
 import com.modcron.node.WaitingMessage;
+import com.modcron.nodes.bridge.side.ArrivalDetails;
 import com.modcron.nodes.bridge.side.Attached;
 import com.modcron.nodes.bridge.side.Outcome;
 import com.modcron.nodes.bridge.side.Outgoing;
@@ -173,7 +174,7 @@ final class Sender {
     in.attachments().values().forEach(a -> attachments.add(
         new Attached(a.name(), a.contentType(), a.asReadOnlyBuffer())));
     return new Outgoing(host.node().id(), in.id(), id, setup.to(), deadline, setup.timeLimit(),
-        in.payload(), Carrying.tagsOut(in.tags()), in.priority(),
+        ArrivalDetails.strip(in.payload()), Carrying.tagsOut(in.tags()), in.priority(),
         in.traceId(), setup.sendHistory()
             ? Carrying.history(in, side.serverId(), side.serverName()) : List.of(),
         attachments);

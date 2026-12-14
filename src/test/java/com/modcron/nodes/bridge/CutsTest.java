@@ -44,8 +44,9 @@ class CutsTest {
       throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
       tune(s, Duration.ofMillis(backoffMs));
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
-      s.beta.in("b-in", new BridgeIn.Config("to-alpha", "invoices", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
+      s.beta.in("b-in", new BridgeIn.Config("to-alpha", "invoices", null, null, null),
+          (m, r) -> {});
       StandInNode<?> toAlpha = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders",
           null, null));
       StandInNode<?> toBeta = s.alpha.out("a-out", new BridgeOut.Config("to-beta", "invoices",
@@ -89,10 +90,10 @@ class CutsTest {
     int calls = 400;
     try (TwoServers s = new TwoServers(dir)) {
       tune(s, Duration.ofMillis(100));
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "double", null, null),
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "double", null, null, null),
           (m, reply) -> reply.answer(m.withPayload(json("{\"n\": " + m.payload().get("n").asInt()
               + ", \"r\": " + 2 * m.payload().get("n").asInt() + "}"))));
-      s.beta.in("b-in", new BridgeIn.Config("to-alpha", "triple", null, null),
+      s.beta.in("b-in", new BridgeIn.Config("to-alpha", "triple", null, null, null),
           (m, reply) -> reply.answer(m.withPayload(json("{\"n\": " + m.payload().get("n").asInt()
               + ", \"r\": " + 3 * m.payload().get("n").asInt() + "}"))));
       StandInNode<?> doubling = s.beta.call("b-call", new BridgeCall.Config("to-alpha", "double",
@@ -136,8 +137,9 @@ class CutsTest {
     int events = 300;
     try (TwoServers s = new TwoServers(dir)) {
       tune(s, Duration.ofMillis(50));
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
-      s.beta.in("b-in", new BridgeIn.Config("to-alpha", "invoices", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
+      s.beta.in("b-in", new BridgeIn.Config("to-alpha", "invoices", null, null, null),
+          (m, r) -> {});
       s.alpha.status("a-status", new BridgeStatus.Config("to-beta"));
       s.beta.status("b-status", new BridgeStatus.Config("to-alpha"));
       StandInNode<?> toAlpha = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders",
@@ -183,7 +185,7 @@ class CutsTest {
     int events = 200;
     try (TwoServers s = new TwoServers(dir)) {
       tune(s, Duration.ofMillis(50));
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       s.beta.status("b-status", new BridgeStatus.Config("to-alpha"));
       StandInNode<?> toAlpha = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders",
           null, null));

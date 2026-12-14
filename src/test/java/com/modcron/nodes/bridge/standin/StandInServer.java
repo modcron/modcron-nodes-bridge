@@ -21,6 +21,7 @@ import com.modcron.nodes.bridge.NodeLines;
 import com.modcron.nodes.bridge.Pairings;
 import com.modcron.nodes.bridge.side.Answering;
 import com.modcron.nodes.bridge.side.Arrival;
+import com.modcron.nodes.bridge.side.ArrivalDetails;
 import com.modcron.nodes.bridge.side.Attached;
 import com.modcron.nodes.bridge.side.NotTaken;
 import com.modcron.nodes.bridge.side.Side;
@@ -741,7 +742,7 @@ public final class StandInServer implements AutoCloseable {
       ins.forEach((id, config) -> {
         if (pairing.equals(config.pairing())) {
           takers.add(new Taker(id, config.name(), config.description(), config.example(),
-              !disabled.contains(id)));
+              !disabled.contains(id), ArrivalDetails.of(config.arrivalDetails())));
         }
       });
       return takers;

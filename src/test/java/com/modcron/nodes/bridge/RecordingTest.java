@@ -34,7 +34,7 @@ class RecordingTest {
           throw new IOException("No space left on device");
         }
       }));
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
           null));
       s.pairAndStart();
@@ -64,7 +64,7 @@ class RecordingTest {
   @Test
   void aMessageBeingHandedOnAtAStopIsHandedOnAgainMarkedNeverLost() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
           null));
       s.pairAndStart();
@@ -97,7 +97,7 @@ class RecordingTest {
           throw new IOException("No space left on device");
         }
       }));
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null), (m, r) -> {});
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
           null));
       s.pairAndStart();

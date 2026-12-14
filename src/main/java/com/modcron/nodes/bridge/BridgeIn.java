@@ -46,6 +46,8 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
    * @param name what the other side addresses
    * @param description shown to the other side
    * @param example an example payload, shown to the other side
+   * @param arrivalDetails what is added to what arrives: none, in $bridge or wrapped; a saved
+   *     config without it means none
    */
   public record Config(
       @Field(label = "Pairing", kind = FieldKind.SERVICE, serviceType = "bridge-pairing",
@@ -61,7 +63,23 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
           String description,
       @Field(label = "Example payload", kind = FieldKind.JSON,
               help = "Optional: what a payload looks like, shown to the other side.")
-          JsonNode example) {}
+          JsonNode example,
+      @Field(label = "Arrival details", kind = FieldKind.SELECT,
+              options = {"none", "in-bridge", "wrapped"}, optionsFrom = ARRIVAL_DETAILS,
+              defaultValue = "\"none\"",
+              help = "Whether the message says where it came from. None: it arrives exactly as"
+                  + " sent. In $bridge: a payload that is a JSON object gets the key $bridge with"
+                  + " name, pairing, from (kind, name), call, id and at (a $bridge key already in the"
+                  + " object is replaced); any other payload arrives as sent. The id is the Bridge"
+                  + " message's id, call is true for a call."
+                  + " Wrapped: the payload becomes name, pairing, from, call, id, at and"
+                  + " payload, with what was sent under payload. Bridge Out and Bridge Call remove"
+                  + " a $bridge key at the top of an object payload before sending, so it never"
+                  + " goes back.")
+          String arrivalDetails) {}
+
+  /** The source of the Arrival details choices: saved values never change, their words may. */
+  static final String ARRIVAL_DETAILS = "arrival-details";
 
   private volatile TriggerHost<Config> host;
 
@@ -79,6 +97,10 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
 
   @Override
   public List<Choice> options(String source, Config config, FormView form) throws NodeError {
+    if (ARRIVAL_DETAILS.equals(source)) {
+      return List.of(Choice.of("none", "None"), Choice.of("in-bridge", "In $bridge"),
+          Choice.of("wrapped", "Wrapped"));
+    }
     return PairingChoices.of(form, config.pairing(), source);
   }
 

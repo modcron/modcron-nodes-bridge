@@ -44,8 +44,8 @@ class AppTest {
     server = new StandInServer("modcron", dir.resolve("modcron"));
     server.tune(t -> t.times(FAST, Duration.ofMillis(50), Duration.ofMillis(100)));
     server.pairing("app", TwoServers.connecting(code));
-    server.in("signups", new BridgeIn.Config("app", "signup", null, null), (m, r) -> {});
-    server.in("credit", new BridgeIn.Config("app", "credit-check", "Checks credit", null),
+    server.in("signups", new BridgeIn.Config("app", "signup", null, null, null), (m, r) -> {});
+    server.in("credit", new BridgeIn.Config("app", "credit-check", "Checks credit", null, null),
         (m, reply) -> reply.answer(m.withPayload(json("{\"approved\": "
             + (m.payload().get("amount").asInt() < 100) + "}"))));
     notes = server.out("notes", new BridgeOut.Config("app", "note", null, null));
