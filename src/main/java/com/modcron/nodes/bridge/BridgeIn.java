@@ -34,7 +34,8 @@ import tools.jackson.databind.JsonNode;
             + " trace, tags, priority, attachments and the hops it made over there. It is"
             + " acknowledged once it is in this flow, and never taken twice. A call (from Bridge"
             + " Call on the other server, or an app's call) is answered by what reaches the reply"
-            + " connector. The name, description and example are what the other side's nodes"
+            + " connector; with nothing connected there, the caller is told so in words when its"
+            + " time runs out. The name, description and example are what the other side's nodes"
             + " offer in their drop-downs.")
 public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.Config> {
 
@@ -98,11 +99,6 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
         problems.add(Problem.error("name", "Another Bridge In takes '" + name
             + "' on this pairing: names are unique on a pairing."));
       }
-    }
-    if (!draft.replyConnected()) {
-      problems.add(Problem.warning("name", "Nothing is connected to the reply connector: a"
-          + " message sent to '" + name + "' is taken, but a call to it gets 'no answer:"
-          + " nothing is connected to reply'."));
     }
     return problems;
   }
