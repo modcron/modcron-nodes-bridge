@@ -84,6 +84,12 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **0.2.1:** Bridge In has an Arrival details setting: None (as before, and what a saved Bridge In without it
+  means), In $bridge (a JSON object payload gets the key `$bridge` with name, pairing, from, call, id and at) or
+  Wrapped (the payload becomes those, with what was sent under `payload`). Bridge Out and Bridge Call remove a
+  top-level `$bridge` key before sending. Bridge In no longer warns when nothing is connected to its reply
+  connector: most only take what a Bridge Out sends, and a caller that waits is told in words when its time runs
+  out.
 - **0.2.0:** Unpair needs what changing a credential needs, so a locked-down server still lets a whole-server key
   unpair (a strictly locked-down one lets no key). Needs a server of Node API 0.13 or later.
 - **0.1.2:** The jar carries the licence and notice in `META-INF`.
