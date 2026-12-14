@@ -86,7 +86,8 @@ public record BridgePairing(
             help =
                 "The code the other side made, pasted once (it starts with mcb1:). Pasting a new"
                     + " one ends the earlier pairing. Leave it empty on the side that makes the"
-                    + " code.")
+                    + " code. Without a code or address this side stays unpaired, and connects by"
+                    + " itself when one is set.")
         String pairingCode,
     @Field(
             label = "Other side's UI",
@@ -135,7 +136,19 @@ public record BridgePairing(
         windowBytes());
   }
 
-  /** {@return what is wrong with these settings, for the draft check} */
+  /**
+   * {@return whether this connecting pairing has neither an address nor a pairing code yet: not
+   * broken, unpaired until one of them is set}
+   */
+  public boolean awaitsCode() {
+    return roleOrDefault() == Side.Role.CONNECT && addressOrNull() == null
+        && (pairingCode == null || pairingCode.isBlank());
+  }
+
+  /**
+   * {@return what is wrong with these settings, for the draft check}: a connecting pairing with no
+   * address and no code yet is not wrong, it is unpaired and connects when one is set
+   */
   public List<Problem> problems() {
     List<Problem> problems = new ArrayList<>();
     if (roleOrDefault() == Side.Role.LISTEN
@@ -152,10 +165,6 @@ public record BridgePairing(
       } catch (IllegalArgumentException e) {
         problems.add(Problem.error("address", "The address cannot be read: " + e.getMessage()));
       }
-    } else if (roleOrDefault() == Side.Role.CONNECT
-        && (pairingCode == null || pairingCode.isBlank())) {
-      problems.add(Problem.error("address", "Connecting needs the other side's address, or a"
-          + " pasted pairing code that has one."));
     }
     return problems;
   }

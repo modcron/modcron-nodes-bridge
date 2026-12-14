@@ -16,6 +16,12 @@ _Avoid_: metadata, envelope
 other side's pinned key and the last offers it gave. Nodes pick it by name.
 _Avoid_: connection (in prose), link
 
+**Unpaired (connecting pairing)** — **Unpaired** is the bridge library's word for a side that holds no pairing. Here, a
+connecting Bridge pairing with neither an address nor a pairing code yet is unpaired, not failed: its state word is
+"unpaired" and its status says "Not paired yet: paste a pairing code on this service, or make one here". It connects on
+its own, within a few seconds, when a code or address is set; no reset or new deploy.
+_Avoid_: waiting, failed (for a pairing only missing its code)
+
 **When offline** — The setting on Bridge Out and Bridge Call for a message to a side that is not connected: **Wait**
 (stays in the inbox; Bridge Out's default), **Drop** (counted) or **Error** (error output in words; Bridge Call's
 default).
