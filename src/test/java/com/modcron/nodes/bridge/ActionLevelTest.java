@@ -16,13 +16,14 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
- * Who may press a Bridge node's actions: both act on the pairing (one answers its secret code, the
- * other drops its keys), so both need a key that may configure, never one that may only operate.
+ * Who may press a Bridge node's actions: Make pairing code answers a secret, so it needs a key that
+ * may configure; Unpair drops the pairing's own keys, so it needs what changing a credential needs
+ * (as the server's secrets page does). Neither is open to a key that may only operate.
  */
 class ActionLevelTest {
 
   @Test
-  void everyBridgeNodesActionsNeedConfigure() throws Exception {
+  void everyBridgeNodesActionsHaveTheirLevel() throws Exception {
     Map<String, Map<String, ActionLevel>> found = new TreeMap<>();
     for (Class<?> type : nodeTypes()) {
       Map<String, ActionLevel> actions = new TreeMap<>();
@@ -36,7 +37,7 @@ class ActionLevelTest {
     }
     // A new action fails here until someone decides its level.
     Map<String, ActionLevel> pairing =
-        Map.of("make-pairing-code", ActionLevel.CONFIGURE, "unpair", ActionLevel.CONFIGURE);
+        Map.of("make-pairing-code", ActionLevel.CONFIGURE, "unpair", ActionLevel.CREDENTIAL_UPKEEP);
     assertThat(found).containsOnlyKeys("BridgeCall", "BridgeIn", "BridgeOut", "BridgeStatus");
     found.forEach((node, actions) -> assertThat(actions).as(node).isEqualTo(pairing));
   }

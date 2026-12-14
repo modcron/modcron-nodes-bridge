@@ -1,10 +1,10 @@
 # Modcron Bridge nodes
 
-**Beta (0.1.x):** in the Modcron catalogue, not bundled in the image. Tried server to server; with an app so far
+**Beta (0.x):** in the Modcron catalogue, not bundled in the image. Tried server to server; with an app so far
 only against a stand-in (see "On two real servers" and "Not yet tried on real servers" below). Expect changes before 1.0.
 
-**Requires** a Modcron server with Node API 0.11 or newer (action answers: Make pairing code hands the code back
-only to whoever pressed it, and needs Configure).
+**Requires** a Modcron server with Node API 0.13 or newer (action answers: Make pairing code hands the code back
+only to whoever pressed it, and needs Configure; Unpair needs what changing a credential needs).
 
 A Modcron plugin that joins a Modcron server to another Modcron server, or to an app using
 [Modcron Bridge for Java](https://github.com/modcron/modcron-bridge-java), by one paired, encrypted, reliable
@@ -24,8 +24,9 @@ reaches it); the other connects (role *connect*). On the side that makes the cod
 the pairing in Operate › **Make pairing code** (it needs a Configure key): the code is shown once, only to you, valid
 10 minutes and usable once; the server keeps only a hash of it, and the node log says only that one was made.
 Paste it into the other side's pairing (*Pairing code*). An app always listens and makes its code in its own pairing
-page; paste it on the Modcron side. **Unpair** (the same menu, also needing a Configure key) drops the keys and the
-connection.
+page; paste it on the Modcron side. **Unpair** (the same menu) drops the keys and the connection; it needs a key that
+may change credentials, as the server's secrets page does: a Configure key, or while the server is locked down a
+whole-server key; a strictly locked-down server refuses it to every key.
 
 Every Bridge node's status line says its pairing's state: "Up: investor-site", "investor-site offline for 4 min, 120
 waiting", or the words of a refusal (another protocol version, a key not paired).
@@ -51,7 +52,7 @@ install`) in the local Maven repository: `mvn verify`. The jar carries the bridg
 own package (`com.modcron.nodes.bridge.shaded.protocol`), as a server loads a plugin from its one jar.
 
 The pairing's logic is free of the engine and reaches it through one port, `SideHost` (see
-[docs/adr/0002](docs/adr/0002-engine-free-pairing-core-behind-ports.md)); `EngineSideHost` binds it to Node API 0.11.
+[docs/adr/0002](docs/adr/0002-engine-free-pairing-core-behind-ports.md)); `EngineSideHost` binds it to Node API 0.13.
 
 ### Building from source
 
@@ -83,6 +84,8 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **0.2.0:** Unpair needs what changing a credential needs, so a locked-down server still lets a whole-server key
+  unpair (a strictly locked-down one lets no key). Needs a server of Node API 0.13 or later.
 - **0.1.2:** The jar carries the licence and notice in `META-INF`.
 - **0.1.1:** Unpair needs a Configure key, as Make pairing code does; before, an Operate key could unpair.
   An Unpair the server refuses answers with the refusal, in words, and the pairing stays; before, it answered as

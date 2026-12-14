@@ -131,7 +131,7 @@ public class BridgeCall implements ProcessNode<BridgeCall.Config> {
    * @throws NodeError if it could not be ended (the keys stay), in words
    */
   @ControlAction(value = "unpair", label = "Unpair",
-      level = ActionLevel.CONFIGURE,
+      level = ActionLevel.CREDENTIAL_UPKEEP,
       description = "Drops the pairing's keys and its connection; pair again with a new code.")
   public void unpair() throws NodeError {
     NodeHost<Config> h = host;

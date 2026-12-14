@@ -5,7 +5,7 @@
   <groupId>com.modcron</groupId>
   <!-- The plugin id (Modcron-Plugin-Id) is this artifact id: permanent. -->
   <artifactId>modcron-nodes-bridge</artifactId>
-  <version>0.1.2</version>
+  <version>0.2.0-SNAPSHOT</version>
   <name>Modcron Bridge nodes</name>
   <description>Joins a Modcron server to another server, or to an app, by one paired, encrypted, reliable connection: Bridge In, Bridge Out, Bridge Call and Bridge Status.</description>
 
