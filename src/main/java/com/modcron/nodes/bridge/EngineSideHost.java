@@ -202,9 +202,29 @@ final class EngineSideHost implements SideHost {
   }
 
   private final View view;
+  private final java.util.function.Supplier<BridgePairing> settings;
 
   EngineSideHost(View view) {
+    this(view, null);
+  }
+
+  /**
+   * @param view what the engine gives the pairing
+   * @param settings the service's settings as they are now, read afresh each time; null for a
+   *     listening pairing
+   */
+  EngineSideHost(View view, java.util.function.Supplier<BridgePairing> settings) {
     this.view = view;
+    this.settings = settings;
+  }
+
+  @Override
+  public String pastedCodeNow() {
+    if (settings == null) {
+      return null;
+    }
+    BridgePairing now = settings.get();
+    return now == null ? null : now.pairingCode();
   }
 
   @Override

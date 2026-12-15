@@ -86,6 +86,16 @@ public interface SideHost {
     return com.modcron.bridge.protocol.session.Dialler.jdk();
   }
 
+  /**
+   * {@return the pairing code in the service's settings now, read afresh (the engine keeps it as a
+   *     secret and does not start the pairing again when only a secret changes); null or blank when
+   *     there is none or the host cannot tell. A connecting side pairs again with a code that
+   *     differs from the one it started with.}
+   */
+  default String pastedCodeNow() {
+    return null;
+  }
+
   /** {@return the pairing's log} */
   Logger log();
 }

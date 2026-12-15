@@ -161,6 +161,87 @@ class PairAgainAndLateBridgeInTest {
     }
   }
 
+  /**
+   * Point 1 on the stand-in: what was sent while unpaired waits, and goes on the pairing a new
+   * pasted code makes, with no restart of the pairing.
+   */
+  @Test
+  void whatWaitedWhileUnpairedGoesOnThePairingANewPastedCodeMakes() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
+          null));
+      s.pairAndStart();
+      com.modcron.nodes.bridge.side.Side running = s.beta.side("to-alpha");
+
+      s.alpha.side("to-beta").unpair();
+      await(() -> running.status().state()
+          == com.modcron.nodes.bridge.side.Status.State.UNPAIRED, WITHIN, "beta unpaired too");
+      for (int i = 0; i < 5; i++) {
+        out.send(json("{\"n\": " + i + "}"));
+      }
+      Thread.sleep(1500);
+      assertThat(s.alpha.arrived()).isEmpty();
+      assertThat(out.errors()).isEmpty();
+      assertThat(out.inboxSize()).isEqualTo(5);
+
+      s.beta.pasteCode("to-alpha", s.alpha.side("to-beta").makeCode().text());
+      try {
+        await(() -> TwoServers.up(s.alpha, "to-beta") && TwoServers.up(s.beta, "to-alpha"),
+            WITHIN, "paired again");
+      } catch (AssertionError e) {
+        throw new AssertionError(e.getMessage() + ": beta '" + s.beta.statusText("to-alpha")
+            + "', alpha '" + s.alpha.statusText("to-beta") + "'", e);
+      }
+      await(() -> s.alpha.arrived().size() == 5 && out.inboxSize() == 0, WITHIN,
+          "what waited arrived once each");
+      assertThat(s.alpha.arrived().stream().map(a -> a.message().payload().get("n").asInt())
+          .toList()).containsExactly(0, 1, 2, 3, 4);
+      assertThat(out.errors()).isEmpty();
+      // paired again in place: the same running side, not a restart
+      assertThat(s.beta.side("to-alpha")).isSameAs(running);
+    }
+  }
+
+  /** Point 1: the code a pairing started with stays in its settings, and never pairs it again. */
+  @Test
+  void theCodeAPairingStartedWithNeverPairsItAgain() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
+          null));
+      s.pairAndStart();
+      int accepted = s.alpha.accepted();
+
+      Thread.sleep(2500);
+      // the same code read again, also with other spaces around it
+      s.beta.pasteCode("to-alpha", "  " + s.code + "\n");
+      Thread.sleep(2500);
+      // no code (a secret deleted) does not end the pairing either
+      s.beta.pasteCode("to-alpha", null);
+      Thread.sleep(2500);
+
+      assertThat(s.alpha.accepted()).isEqualTo(accepted);
+      assertThat(TwoServers.up(s.beta, "to-alpha")).isTrue();
+      assertThat(s.beta.side("to-alpha").isPaired()).isTrue();
+      assertThat(s.beta.logLines()).noneMatch(l -> l.contains("pairing again"));
+      out.send(json("{\"n\": 1}"));
+      await(() -> s.alpha.arrived().size() == 1, WITHIN, "still delivers");
+    }
+  }
+
+  /** Point 1: a new code pasted while paired and up ends the earlier pairing and pairs again. */
+  @Test
+  void aNewCodePastedWhileUpPairsAgain() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.pairAndStart();
+      int accepted = s.alpha.accepted();
+      s.beta.pasteCode("to-alpha", s.alpha.side("to-beta").makeCode().text());
+      await(() -> s.alpha.accepted() > accepted && TwoServers.up(s.alpha, "to-beta")
+          && TwoServers.up(s.beta, "to-alpha"), WITHIN, "paired again on the new code");
+    }
+  }
+
   /** Point 2: a Bridge In added on the listening side while the pairing is up. */
   @Test
   void aBridgeInAddedWhileUpTakesMessages() throws Exception {

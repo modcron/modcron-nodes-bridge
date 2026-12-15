@@ -37,6 +37,9 @@ final class TwoServers implements AutoCloseable {
 
   CutProxy proxy;
 
+  /** The code beta was started with. */
+  String code;
+
   /** Starts alpha listening, makes its code, starts beta connecting with it, waits until up. */
   void pairAndStart() throws Exception {
     pairAndStart(false);
@@ -56,7 +59,7 @@ final class TwoServers implements AutoCloseable {
       address = "ws://127.0.0.1:" + proxy.port() + "/bridge/beta";
     }
     alpha.redeployPairing("to-beta", listening("beta", address));
-    String code = alpha.side("to-beta").makeCode().text();
+    code = alpha.side("to-beta").makeCode().text();
     beta.pairing("to-alpha", connecting(code));
     beta.start();
     try {

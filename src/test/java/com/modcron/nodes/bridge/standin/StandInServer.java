@@ -136,7 +136,8 @@ public final class StandInServer implements AutoCloseable {
   private final String serverId;
   private final MovableClock clock = new MovableClock();
   private final AtomicLong ids = new AtomicLong();
-  private final Map<String, BridgePairing> pairings = new LinkedHashMap<>();
+  private final Map<String, BridgePairing> pairings =
+      java.util.Collections.synchronizedMap(new LinkedHashMap<>());
   private final Map<String, StandInNode<?>> senders = new LinkedHashMap<>();
   private final Map<String, BridgeIn.Config> ins = new LinkedHashMap<>();
   private final Map<String, Flow> flows = new HashMap<>();
@@ -243,6 +244,19 @@ public final class StandInServer implements AutoCloseable {
    */
   public void pairing(String pairing, BridgePairing settings) {
     pairings.put(pairing, settings);
+  }
+
+  /**
+   * Pastes a pairing code into a pairing's settings without starting it again, as the engine keeps
+   * a code set through the Server API: as a secret, read afresh, with no restart.
+   *
+   * @param pairing its name
+   * @param code the code
+   */
+  public void pasteCode(String pairing, String code) {
+    BridgePairing p = pairings.get(pairing);
+    pairings.put(pairing, new BridgePairing(p.role(), p.listener(), p.path(), p.address(), code,
+        p.otherSideUi(), p.maxMessageMiB(), p.windowMiB()));
   }
 
   /**
@@ -746,6 +760,12 @@ public final class StandInServer implements AutoCloseable {
     @Override
     public String pairingName() {
       return pairing;
+    }
+
+    @Override
+    public String pastedCodeNow() {
+      BridgePairing now = pairings.get(pairing);
+      return now == null ? null : now.pairingCode();
     }
 
     @Override

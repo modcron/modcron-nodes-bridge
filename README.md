@@ -29,7 +29,7 @@ drops the keys and the connection; it needs a key that may change credentials, a
 Configure key, or while the server is locked down a whole-server key; a strictly locked-down server refuses it to
 every key. A pairing the other side unpaired while connected drops its keys too and says so ("'investor-site'
 unpaired this pairing: make a new pairing code to pair again"). An unpaired connecting pairing stops dialling until a
-new code is made on it; messages waiting in its nodes' inboxes stay for the next pairing.
+new code is made on it or pasted into it (it pairs again within seconds, with no restart); messages waiting in its nodes' inboxes stay for the next pairing.
 
 Every Bridge node's status line says its pairing's state: "Up: investor-site", "investor-site offline for 4 min, 120
 waiting", or the words of a refusal (another protocol version, a key not paired). A pairing code that was already used or has

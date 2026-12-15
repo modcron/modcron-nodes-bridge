@@ -20,7 +20,9 @@ import java.util.function.Supplier;
  *
  * <p>A pairing with neither an address nor a pairing code yet is not broken: it is unpaired, and
  * says so. It reads its settings again on a short, bounded back-off, and connects on its own once a code
- * or an address is there, with no reset and no new deploy.
+ * or an address is there, with no reset and no new deploy. Once running, its side reads the code in
+ * the settings each second, and pairs again when a new one is pasted (the engine keeps the code
+ * as a secret and does not start the link again for it).
  */
 public final class PairingLink implements ServiceLink<BridgePairing>, PairingInstance {
   /** The words of a pairing that has no code or address yet (unpaired). */
@@ -68,7 +70,7 @@ public final class PairingLink implements ServiceLink<BridgePairing>, PairingIns
   void begin(EngineSideHost.View on, Supplier<BridgePairing> current) throws Exception {
     BridgePairing now = current.get();
     if (!now.awaitsCode()) {
-      run(on, now);
+      run(on, now, current);
       return;
     }
     synchronized (this) {
@@ -85,8 +87,10 @@ public final class PairingLink implements ServiceLink<BridgePairing>, PairingIns
     }
   }
 
-  private void run(EngineSideHost.View on, BridgePairing now) throws NodeError {
-    Side started = new Side(new EngineSideHost(on), now.sideSettings(), clock);
+  private void run(EngineSideHost.View on, BridgePairing now, Supplier<BridgePairing> current)
+      throws NodeError {
+    // the side reads the settings again each second: a new code pasted later pairs again
+    Side started = new Side(new EngineSideHost(on, current), now.sideSettings(), clock);
     synchronized (this) {
       if (stopped) {
         started.close();
@@ -127,7 +131,7 @@ public final class PairingLink implements ServiceLink<BridgePairing>, PairingIns
         later(next);
         return;
       }
-      run(view, now);
+      run(view, now, settings);
       synchronized (this) {
         unpairedSince = null;
         if (waiter != null) {

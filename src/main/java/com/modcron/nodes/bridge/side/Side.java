@@ -138,7 +138,10 @@ public final class Side implements AutoCloseable {
   private final Counts counts = new Counts();
   private final Map<UUID, Done> finished = new LinkedHashMap<>();
   private final Set<String> greeted = new HashSet<>();
-  private final PairingKeys keys;
+  private volatile PairingKeys keys;
+  /** The pasted code the keys were made with, stripped; null when none. */
+  private volatile String keysCode;
+  private String lastCodeProblem;
   private final IdBook seen;
   private final IdBook firstSent;
   private final Sending sending;
@@ -168,6 +171,7 @@ public final class Side implements AutoCloseable {
     this.settings = settings;
     this.clock = clock;
     this.keys = new PairingKeys(host.secrets(), settings.pastedCode(), clock, random);
+    this.keysCode = stripped(settings.pastedCode());
     if (settings.role() == Role.CONNECT && address() == null) {
       throw new NodeError("Connecting needs the other side's address: give one, or paste a"
           + " pairing code that has one");
@@ -231,8 +235,8 @@ public final class Side implements AutoCloseable {
 
   /**
    * A connecting side that holds neither a pinned key nor a pairing code stops dialling: no
-   * connection could pair. It dials again when a code is made here (a new pasted code starts a
-   * new side).
+   * connection could pair. It dials again when a code is made here, or when a new code is pasted
+   * into its settings (checked each second).
    */
   private synchronized void stopDialling() {
     Connector running = connector;
@@ -486,6 +490,7 @@ public final class Side implements AutoCloseable {
    * this makes sure a refused one is never the last.
    */
   private void tick() {
+    pairAgainOnANewCode();
     showStatus();
     java.util.Set<String> owed = new java.util.LinkedHashSet<>();
     synchronized (finished) {
@@ -532,6 +537,63 @@ public final class Side implements AutoCloseable {
   }
 
   // ---- pairing ----
+
+  private static String stripped(String code) {
+    return code == null || code.isBlank() ? null : code.strip();
+  }
+
+  /**
+   * A connecting side whose settings now hold a pairing code other than the one its keys were
+   * made with pairs again with it, as a restart would, without one: the engine keeps the code as
+   * a secret and does not start the pairing again when only a secret changes. What waits to be
+   * sent stays and goes on the new pairing. The same code (also with other spaces around it) or
+   * no code changes nothing.
+   */
+  private void pairAgainOnANewCode() {
+    if (settings.role() != Role.CONNECT || closed) {
+      return;
+    }
+    String now;
+    try {
+      now = stripped(host.pastedCodeNow());
+    } catch (RuntimeException e) {
+      return; // settings that cannot be read now: the next tick reads them again
+    }
+    if (now == null || now.equals(keysCode)) {
+      return;
+    }
+    synchronized (this) {
+      if (closed || now.equals(keysCode)) {
+        return;
+      }
+      PairingKeys next;
+      try {
+        next = new PairingKeys(host.secrets(), now, clock, random);
+      } catch (NodeError | RuntimeException e) {
+        String words = e.getMessage() == null ? e.toString() : e.getMessage();
+        if (!words.equals(lastCodeProblem)) {
+          lastCodeProblem = words;
+          host.log().warn("The new pairing code cannot be used: " + words);
+        }
+        return;
+      }
+      lastCodeProblem = null;
+      keys = next;
+      keysCode = now;
+      host.log().info("A new pairing code was pasted: pairing again with "
+          + (next.pasted().name() == null ? "the side that made it" : "'" + next.pasted().name()
+              + "'") + ".");
+      stopDialling();
+    }
+    Session session = current;
+    if (session != null) {
+      session.close("a new pairing code was pasted here: pairing again");
+    }
+    if (status.state() == Status.State.UNPAIRED) {
+      changed(new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(), null));
+    }
+    dial();
+  }
 
   /**
    * Makes a pairing code, held open 10 minutes; the earlier pairing ends and its connection

@@ -22,7 +22,7 @@ nor a pairing code yet says "Not paired yet: paste a pairing code on this servic
 its own, within a few seconds, when a code or address is set; no reset or new deploy. A pairing unpaired here, or by the
 other side (it tells this side while the two are connected), says who unpaired it ("'investor-site' unpaired this
 pairing: make a new pairing code to pair again"), also after a restart; a connecting one stops dialling until a new code
-is made on it, and messages waiting in its nodes' inboxes stay for the next pairing. A paired side whose other side is
+is made on it or pasted into it (a pasted code pairs again within seconds, with no restart), and messages waiting in its nodes' inboxes stay for the next pairing. A paired side whose other side is
 away is down, not unpaired.
 _Avoid_: waiting, down, failed (for a pairing only missing its code, or whose keys are gone)
 
