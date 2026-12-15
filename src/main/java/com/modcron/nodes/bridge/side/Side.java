@@ -818,6 +818,9 @@ public final class Side implements AutoCloseable {
       } else if (current != null) {
         return; // an older or failed connection beside one that is up
       }
+      if (status.state() == Status.State.UNPAIRED) {
+        return; // unpaired stays said: a connection closing, or a knock refused, does not change it
+      }
       Status before = status;
       Status.OtherSide other = session.otherHello() != null
           ? new Status.OtherSide(session.otherHello().kind().wire(), session.otherHello().name(),
