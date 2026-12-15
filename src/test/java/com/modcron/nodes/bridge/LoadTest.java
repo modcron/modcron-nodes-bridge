@@ -206,7 +206,8 @@ class LoadTest {
       }
       await(() -> s.alpha.arrived().size() == 3, Duration.ofSeconds(60), "all three");
       assertThat(BridgeTest.numbers(s.alpha.arrived())).isEqualTo(BridgeTest.range(3));
-      assertThat(memory.held()).isZero();
+      // given back just after the last one is handed on, on the thread that handed it on
+      await(() -> memory.held() == 0, Duration.ofSeconds(5), "the memory given back");
       assertThat(memory.refused()).as("held back for want of memory").isPositive();
       assertThat(out.errors()).isEmpty();
     }
