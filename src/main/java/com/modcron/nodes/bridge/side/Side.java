@@ -706,23 +706,55 @@ public final class Side implements AutoCloseable {
    *     side has unpaired and this side shows unpaired once started again
    */
   public void unpair() throws NodeError {
-    // the note goes first: secrets that refuse writes refuse here, before anything is said
-    keys.noteUnpairedHere();
+    // the note goes first: secrets that refuse writes refuse here, before anything is said. An
+    // Unpair that did not finish has written it already: Unpair again only removes the keys
+    if (keys.unpaired().filter(u -> u.by() == null).isEmpty()) {
+      keys.noteUnpairedHere();
+    }
     Session session = current;
     if (session != null && session.isOpen()) {
       session.closeUnpaired("'" + host.serverName() + "' unpaired this pairing: make a new"
           + " pairing code to pair again");
     }
-    // if forgetting the keys fails now, the other side has already unpaired and drops its keys: the
-    // Unpair answers with the failure in words, the note stays (shown as unpaired after a
-    // restart, no dialling), and Unpair again finishes it
-    keys.unpair();
+    try {
+      keys.unpair();
+    } catch (NodeError e) {
+      // the other side may have been told already, and the note is kept: unpaired here all the
+      // same (the keys are refused while the note stands), and the Unpair answers that it did not
+      // finish; Unpair again removes the keys and says nothing more
+      unpairedHere(session);
+      throw new UnpairNotFinished(unpairedNotFinished(e.getMessage()), e);
+    }
+    unpairedHere(session);
+  }
+
+  private void unpairedHere(Session session) {
     if (session != null) {
       session.close("unpaired here");
     }
     stopDialling();
     changed(new Status(host.pairingName(), Status.State.UNPAIRED, status.otherSide(),
         clock.instant(), unpairedWords(null)));
+  }
+
+  /**
+   * {@return the words of an Unpair that ended the pairing here but could not remove this side's
+   * keys yet}
+   *
+   * @param cause why they could not be removed, in words
+   */
+  static String unpairedNotFinished(String cause) {
+    return "Unpaired here, but this side's keys are not removed yet: " + sentence(cause)
+        + " Unpair again to remove them.";
+  }
+
+  /** An Unpair that ended the pairing here but could not remove this side's keys yet. */
+  public static final class UnpairNotFinished extends NodeError {
+    private static final long serialVersionUID = 1L;
+
+    UnpairNotFinished(String words, Throwable cause) {
+      super(words, cause);
+    }
   }
 
   /**

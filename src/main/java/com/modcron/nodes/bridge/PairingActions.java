@@ -45,6 +45,10 @@ final class PairingActions {
     }
     try {
       Pairings.current().side(host, pairing).unpair();
+    } catch (com.modcron.nodes.bridge.side.Side.UnpairNotFinished e) {
+      // unpaired here, not finished: its own words, not "Not unpaired"
+      host.log().warn(e.getMessage());
+      throw e;
     } catch (NodeError e) {
       host.log().warn("Not unpaired: " + e.getMessage());
       throw new NodeError("Not unpaired: " + e.getMessage(), e);

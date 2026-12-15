@@ -3,7 +3,9 @@ package com.modcron.nodes.bridge;
 
 import static com.modcron.nodes.bridge.TwoServers.await;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.modcron.node.NodeError;
 import com.modcron.nodes.bridge.standin.StandInServer;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -105,6 +107,39 @@ class UnpairToldTest {
       Thread.sleep(1500);
 
       assertThat(hq.statusText("tb")).isEqualTo(HERE);
+    }
+  }
+
+  @Test
+  void anUnpairWhoseKeysCannotGoYetIsSaidHonestlyAndUnpairAgainFinishesIt() throws Exception {
+    try (StandInServer hq = new StandInServer("modcron", dir.resolve("hq"));
+        StandInServer branch = new StandInServer("modcron", dir.resolve("branch"))) {
+      hq.queueSendsAsTheEngineDoes(Duration.ofMillis(20));
+      pair(hq, branch);
+      String limit = "The secrets of service 'tb' were written 30 times in the last minute";
+      // the note goes, the bye goes, then the server's limit refuses the deletes of the keys
+      hq.refuseSecretDeletes(limit);
+
+      assertThatThrownBy(() -> hq.side("tb").unpair()).isInstanceOf(NodeError.class)
+          .hasMessage("Unpaired here, but this side's keys are not removed yet: " + limit + "."
+              + " Unpair again to remove them.");
+      await(() -> TOLD.equals(branch.statusText("th")), Duration.ofSeconds(5),
+          "the branch was told; it says '" + branch.statusText("th") + "'");
+      assertThat(hq.statusText("tb")).isEqualTo(HERE);
+      int knocks = hq.accepted();
+      Thread.sleep(2500);
+      assertThat(hq.statusText("tb")).isEqualTo(HERE);
+      assertThat(hq.accepted()).isEqualTo(knocks);
+
+      // Unpair again, once the limit lets it: the keys go, and nothing more is said
+      hq.refuseSecretDeletes(null);
+      hq.side("tb").unpair();
+      assertThat(hq.secretNames("tb")).doesNotContain("other-key", "own-key");
+      assertThat(hq.statusText("tb")).isEqualTo(HERE);
+      Thread.sleep(500);
+      assertThat(branch.statusText("th")).isEqualTo(TOLD);
+      assertThat(branch.logLines().stream().filter(l -> l.contains("unpaired this pairing")))
+          .hasSize(1);
     }
   }
 }

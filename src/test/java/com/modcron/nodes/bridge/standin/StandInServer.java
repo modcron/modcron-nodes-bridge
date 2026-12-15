@@ -418,6 +418,19 @@ public final class StandInServer implements AutoCloseable {
   private volatile String secretsRefusal;
 
   /**
+   * Makes every pairing's own secrets refuse to be deleted, while writes still go: as the engine's
+   * limit on secret writes can refuse the deletes that follow a write that went; null deletes them
+   * again.
+   *
+   * @param words the refusal's words, or null
+   */
+  public void refuseSecretDeletes(String words) {
+    deletesRefusal = words;
+  }
+
+  private volatile String deletesRefusal;
+
+  /**
    * Changes how pairings started from now on run: shorter times, for tests.
    *
    * @param change what to change
@@ -1042,6 +1055,10 @@ public final class StandInServer implements AutoCloseable {
         @Override
         public boolean delete(String name) throws NodeError {
           refuseIfSo();
+          String words = deletesRefusal;
+          if (words != null) {
+            throw new NodeError(words);
+          }
           return secrets.delete(name);
         }
 

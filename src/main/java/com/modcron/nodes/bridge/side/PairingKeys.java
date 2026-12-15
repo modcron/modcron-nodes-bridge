@@ -107,7 +107,8 @@ public final class PairingKeys implements Pairing {
 
   /** {@return whether the other side's key is pinned} */
   public boolean isPaired() {
-    return secrets.get(OTHER_KEY).isPresent();
+    // a pinned key with the note of an unpairing is an Unpair that did not finish: not paired
+    return secrets.get(OTHER_KEY).isPresent() && unpaired().isEmpty();
   }
 
   /** {@return the fingerprint of this side's key} */
@@ -241,6 +242,10 @@ public final class PairingKeys implements Pairing {
   @Override
   public Verdict check(byte[] otherStaticKey) {
     Optional<String> pinned = secrets.get(OTHER_KEY);
+    if (pinned.isPresent() && unpaired().isPresent()) {
+      // unpaired here, its keys not removed yet: the old key is refused as any other
+      return new Verdict.Refuse(PairingWords.NOT_PAIRED);
+    }
     if (pinned.isPresent()) {
       return pinned.get().equals(Base64.getEncoder().encodeToString(otherStaticKey))
           ? new Verdict.Pinned()
