@@ -558,7 +558,9 @@ public final class Side implements AutoCloseable {
    * Ends the pairing. A connected other side is told first ({@code bye} with {@code unpaired}),
    * so that it unpairs too; then the keys go, and a connecting side stops dialling.
    *
-   * @throws NodeError if the keys cannot be dropped (then nothing was said: the pairing stays)
+   * @throws NodeError if the unpairing cannot be kept: when the note cannot be written, nothing was
+   *     said and the pairing stays; when the keys cannot be dropped after the {@code bye}, the other
+   *     side has unpaired and this side shows unpaired once started again
    */
   public void unpair() throws NodeError {
     // the note goes first: secrets that refuse writes refuse here, before anything is said
@@ -568,6 +570,9 @@ public final class Side implements AutoCloseable {
       session.closeUnpaired("'" + host.serverName() + "' unpaired this pairing: make a new"
           + " pairing code to pair again");
     }
+    // if forgetting the keys fails now, the other side has already unpaired and drops its keys: the
+    // Unpair answers with the failure in words, the note stays (shown as unpaired after a
+    // restart, no dialling), and Unpair again finishes it
     keys.unpair();
     if (session != null) {
       session.close("unpaired here");
