@@ -343,4 +343,32 @@ class PairAgainAndLateBridgeInTest {
       assertThat(s.alpha.arrived().getFirst().nodeId()).isEqualTo("a-in");
     }
   }
+
+  /** A Bridge In switched off while up stays offered: what is sent to it waits, then arrives. */
+  @Test
+  void aBridgeInSwitchedOffWhileUpStaysOfferedAndWhatWaitsArrivesWhenOn() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "plain", null, null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "plain", null,
+          null));
+      s.pairAndStart();
+      await(() -> TwoServers.side(s.beta, "to-alpha").lastOffers() != null, WITHIN, "offers");
+
+      s.alpha.disable("a-in", true);
+      Thread.sleep(3000);
+      assertThat(TwoServers.side(s.beta, "to-alpha").lastOffers().takes("plain")).isTrue();
+      for (int i = 0; i < 10; i++) {
+        out.send(json("{\"n\": " + i + "}"));
+      }
+      Thread.sleep(3000);
+      assertThat(out.errors()).isEmpty();
+      assertThat(s.alpha.arrived()).isEmpty();
+      assertThat(out.inboxSize()).isEqualTo(10);
+
+      s.alpha.disable("a-in", false);
+      await(() -> s.alpha.arrived().size() == 10 && out.inboxSize() == 0, WITHIN,
+          "all 10 once switched on");
+      assertThat(out.errors()).isEmpty();
+    }
+  }
 }

@@ -348,6 +348,8 @@ public final class StandInServer implements AutoCloseable {
     } else {
       disabled.remove(id);
     }
+    // as the engine: the node stays a member, only whether it is enabled changes
+    generation.incrementAndGet();
   }
 
   /**
