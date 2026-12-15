@@ -190,6 +190,20 @@ public final class StandInServer implements AutoCloseable {
     return serverId;
   }
 
+  /**
+   * From now on this server's WebSocket connections send as the engine's do: what a node sends is
+   * queued and sent by the connection's own thread, each frame after {@code delay}, and a close is
+   * sent at once, dropping what still waits.
+   *
+   * @param delay the wait before each queued frame goes
+   */
+  public void queueSendsAsTheEngineDoes(Duration delay) {
+    queueDelay = delay;
+  }
+
+  /** While set, connections queue what they send (see {@link #queueSendsAsTheEngineDoes}). */
+  private volatile Duration queueDelay;
+
   /** {@return this server's clock, which a test can move forward} */
   public MovableClock clock() {
     return clock;
@@ -690,7 +704,7 @@ public final class StandInServer implements AutoCloseable {
       }
       server.accepted.incrementAndGet();
       session.setMaxBinaryMessageBufferSize(70_000);
-      Connection connection = new Connection(session, path);
+      Connection connection = new Connection(session, path, server.queueDelay);
       session.getUserProperties().put("connection", connection);
       session.addMessageHandler(ByteBuffer.class, (MessageHandler.Whole<ByteBuffer>) data -> {
         byte[] bytes = new byte[data.remaining()];
@@ -720,11 +734,34 @@ public final class StandInServer implements AutoCloseable {
   private static final class Connection implements WebSocketConnection {
     private final Session session;
     private final String path;
+    /** The wait before each queued frame, or null: sent at once, on the caller's thread. */
+    private final Duration queueDelay;
+    private final java.util.concurrent.LinkedBlockingQueue<byte[]> queued =
+        new java.util.concurrent.LinkedBlockingQueue<>();
     volatile WebSocketHandler handler;
 
-    Connection(Session session, String path) {
+    Connection(Session session, String path, Duration queueDelay) {
       this.session = session;
       this.path = path;
+      this.queueDelay = queueDelay;
+      if (queueDelay != null) {
+        Thread.ofVirtual().name("stand-in-sender").start(this::sendQueued);
+      }
+    }
+
+    /** The connection's own sender, as the engine's: frames in order, each after the delay. */
+    private void sendQueued() {
+      try {
+        while (session.isOpen()) {
+          byte[] frame = queued.poll(50, java.util.concurrent.TimeUnit.MILLISECONDS);
+          if (frame != null) {
+            Thread.sleep(queueDelay);
+            sendNow(frame);
+          }
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
     }
 
     @Override
@@ -758,7 +795,14 @@ public final class StandInServer implements AutoCloseable {
     }
 
     @Override
-    public synchronized boolean send(byte[] data) {
+    public boolean send(byte[] data) {
+      if (queueDelay != null) {
+        return session.isOpen() && queued.offer(data.clone());
+      }
+      return sendNow(data);
+    }
+
+    private synchronized boolean sendNow(byte[] data) {
       try {
         session.getBasicRemote().sendBinary(ByteBuffer.wrap(data));
         return true;
@@ -774,6 +818,7 @@ public final class StandInServer implements AutoCloseable {
 
     @Override
     public void close(int code, String reason) {
+      queued.clear(); // as the engine: the close goes at once, what still waits is dropped
       try {
         session.close(new CloseReason(CloseReason.CloseCodes.getCloseCode(code),
             WebSocketConnection.closeReason(code, reason)));

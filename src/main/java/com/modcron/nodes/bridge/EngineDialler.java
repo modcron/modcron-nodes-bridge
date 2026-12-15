@@ -30,6 +30,7 @@ final class EngineDialler implements Dialler {
   public CompletableFuture<Link> dial(URI address, Duration openTimeout, Inbound inbound) {
     CompletableFuture<Link> opening = new CompletableFuture<>();
     AtomicBoolean ended = new AtomicBoolean();
+    FarClose farClose = new FarClose();
     Registration registration = sockets.connect(address, Map.of(), new WebSocketHandler() {
       @Override
       public void opened(WebSocketConnection connection) {
@@ -45,7 +46,8 @@ final class EngineDialler implements Dialler {
 
           @Override
           public void close(String reason) {
-            connection.close(1000, reason);
+            // what was sent last (a bye) is still queued: the other side closes once it has it
+            farClose.close(connection, reason);
           }
         };
         if (!opening.complete(link)) {
@@ -69,6 +71,7 @@ final class EngineDialler implements Dialler {
 
       @Override
       public void closed(WebSocketConnection connection, int code, String reason) {
+        farClose.closed();
         String words = reason == null || reason.isBlank() ? "closed (" + code + ")" : reason;
         if (!opening.isDone()) {
           opening.completeExceptionally(new java.io.IOException("cannot connect: " + words));

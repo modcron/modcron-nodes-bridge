@@ -18,6 +18,8 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class UnpairToldTest {
   private static final String HERE = "Unpaired here: make a new pairing code to pair again";
+  private static final String TOLD =
+      "'modcron' unpaired this pairing: make a new pairing code to pair again";
 
   @TempDir Path dir;
 
@@ -30,6 +32,26 @@ class UnpairToldTest {
     // the lines, not only the connections: a side says it is up just after its connection opens
     await(() -> "Up: modcron".equals(hq.statusText("tb"))
         && "Up: modcron".equals(branch.statusText("th")), Duration.ofSeconds(20), "both up");
+  }
+
+  @Test
+  void anUnpairOnTheListeningSideIsToldWhereTheEngineQueuesWhatIsSentAndClosesAtOnce()
+      throws Exception {
+    try (StandInServer hq = new StandInServer("modcron", dir.resolve("hq"));
+        StandInServer branch = new StandInServer("modcron", dir.resolve("branch"))) {
+      hq.queueSendsAsTheEngineDoes(Duration.ofMillis(20));
+      pair(hq, branch);
+
+      hq.side("tb").unpair();
+
+      await(() -> TOLD.equals(branch.statusText("th")), Duration.ofSeconds(5),
+          "the branch says who unpaired; it says '" + branch.statusText("th") + "'");
+      assertThat(hq.statusText("tb")).isEqualTo(HERE);
+      Thread.sleep(3000); // a side that was not told would knock again within this
+      assertThat(hq.statusText("tb")).isEqualTo(HERE);
+      assertThat(branch.statusText("th")).isEqualTo(TOLD);
+      assertThat(branch.secretNames("th")).doesNotContain("other-key");
+    }
   }
 
   @Test

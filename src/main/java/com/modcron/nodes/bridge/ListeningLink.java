@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ListeningLink implements WebSocketHandler {
   private final Side side;
   private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+  private final Map<String, FarClose> closes = new ConcurrentHashMap<>();
 
   /**
    * Makes one for a side.
@@ -31,6 +32,8 @@ public final class ListeningLink implements WebSocketHandler {
 
   @Override
   public void opened(WebSocketConnection connection) {
+    FarClose farClose = new FarClose();
+    closes.put(connection.id(), farClose);
     sessions.put(connection.id(), side.accept(new Link() {
       @Override
       public CompletableFuture<Void> send(ByteBuffer message) {
@@ -42,7 +45,8 @@ public final class ListeningLink implements WebSocketHandler {
 
       @Override
       public void close(String reason) {
-        connection.close(1000, reason);
+        // what was sent last (a bye) is still queued: the other side closes once it has it
+        farClose.close(connection, reason);
       }
     }));
   }
@@ -65,6 +69,10 @@ public final class ListeningLink implements WebSocketHandler {
 
   @Override
   public void closed(WebSocketConnection connection, int code, String reason) {
+    FarClose farClose = closes.remove(connection.id());
+    if (farClose != null) {
+      farClose.closed();
+    }
     Session session = sessions.remove(connection.id());
     if (session != null) {
       session.linkClosed(reason);
