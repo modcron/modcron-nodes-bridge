@@ -777,6 +777,9 @@ public final class Side implements AutoCloseable {
       }
       sending.attach(session);
       sendOffers(session);
+      if (!session.isOpen() || current != session) {
+        return; // closed meanwhile (an Unpair, a newer connection): its close said what is so
+      }
       changed(new Status(host.pairingName(), Status.State.UP,
           new Status.OtherSide(other.kind().wire(), other.name(), other.id()), clock.instant(),
           null));

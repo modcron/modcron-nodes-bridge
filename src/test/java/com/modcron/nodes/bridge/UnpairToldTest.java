@@ -71,4 +71,40 @@ class UnpairToldTest {
       assertThat(hq.statusText("tb")).isEqualTo(HERE);
     }
   }
+
+  @Test
+  void anUnpairWhileAConnectionIsOpeningIsNotTurnedIntoUp() throws Exception {
+    try (StandInServer hq = new StandInServer("modcron", dir.resolve("hq"));
+        StandInServer branch = new StandInServer("modcron", dir.resolve("branch"))) {
+      // hq unpairs while its side takes the new connection: after the connection is its own,
+      // before it says it is up (it reads what its Bridge Ins take in between)
+      java.util.concurrent.atomic.AtomicBoolean armed =
+          new java.util.concurrent.atomic.AtomicBoolean(true);
+      hq.onTakers(() -> {
+        if (armed.get() && TwoServers.up(hq, "tb") && armed.compareAndSet(true, false)) {
+          Thread unpairing = Thread.ofVirtual().start(() -> {
+            try {
+              hq.side("tb").unpair();
+            } catch (Exception e) {
+              throw new IllegalStateException(e);
+            }
+          });
+          try {
+            unpairing.join();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        }
+      });
+      hq.pairing("tb", TwoServers.listening("branch", null));
+      hq.start();
+      hq.redeployPairing("tb", TwoServers.listening("branch", hq.address("branch")));
+      branch.pairing("th", TwoServers.connecting(hq.side("tb").makeCode().text()));
+      branch.start();
+      await(() -> !armed.get(), Duration.ofSeconds(20), "hq unpaired while the connection opened");
+      Thread.sleep(1500);
+
+      assertThat(hq.statusText("tb")).isEqualTo(HERE);
+    }
+  }
 }
