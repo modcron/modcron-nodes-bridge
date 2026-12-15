@@ -89,9 +89,12 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
-- **Next:** Unpair tells a connected other side (`bye` with `unpaired`, library 0.2.0), which unpairs too; a pairing
-  the other side unpaired drops its keys and says so in its status line and in Bridge Status (state `unpaired`), also
-  after a restart; an unpaired connecting pairing stops dialling until a new code is made on it.
+- **0.4.0:** A pairing code that was already used or has expired is said so, in words, on the side that pasted it
+  (in its status line and in Bridge Status), once and not per retry. Unpair tells a connected other side, which
+  unpairs too; a pairing the other side unpaired drops its keys and says so in its status line and in Bridge Status
+  (state `unpaired`), also after a restart. An unpaired connecting pairing stops dialling until a new pairing code is
+  made on it or pasted into it; messages waiting in its nodes' inboxes stay for the next pairing. An app is told of
+  an unpairing from bridge library 0.2.0 on.
 - **0.3.0:** Bridge In has an Arrival details setting: None (as before, and what a saved Bridge In without it
   means), In $bridge (a JSON object payload gets the key `$bridge` with name, pairing, from, call, id and at) or
   Wrapped (the payload becomes those, with what was sent under `payload`). Bridge Out and Bridge Call remove a
