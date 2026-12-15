@@ -545,8 +545,15 @@ public final class Side implements AutoCloseable {
     }
   }
 
+  /** Orders the status line's writes: each one says the state as it is when it is written. */
+  private final Object statusLine = new Object();
+
   private void showStatus() {
-    host.statusText(statusText());
+    // computed and written under one lock: a line computed before a change, by the tick, can
+    // never be written after the line of the change
+    synchronized (statusLine) {
+      host.statusText(statusText());
+    }
   }
 
   /** {@return the pairing's status line now, at most 120 characters} */
