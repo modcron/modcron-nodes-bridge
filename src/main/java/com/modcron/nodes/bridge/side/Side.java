@@ -499,14 +499,14 @@ public final class Side implements AutoCloseable {
     try {
       pairAgainOnANewCode();
     } catch (RuntimeException e) {
-      host.log().warn("Pairing again on the pasted code did not finish; tried again in a second: "
-          + e);
+      host.log().warn("Pairing again on the pasted code did not finish; trying again in a"
+          + " second: " + cause(e));
     }
     try {
       offerAgainWhenMembersChanged();
     } catch (RuntimeException e) {
-      host.log().warn("The offers did not go again after the nodes changed; tried again in a"
-          + " second: " + e);
+      host.log().warn("What this side offers was not sent again after the nodes changed; trying"
+          + " again in a second: " + cause(e));
     }
     showStatus();
     java.util.Set<String> owed = new java.util.LinkedHashSet<>();
@@ -586,6 +586,13 @@ public final class Side implements AutoCloseable {
       host.log().warn("The pasted pairing code cannot be used: " + why
           + " The pairing stays as it was.");
     }
+  }
+
+  /** {@return the cause in words: the exception's message, its kind only when it has none} */
+  static String cause(RuntimeException e) {
+    String words = e.getMessage();
+    return words == null || words.isBlank() ? "an unexpected " + e.getClass().getSimpleName()
+        : words;
   }
 
   /** {@return words as one sentence: a capital first, a full stop last} */
