@@ -61,9 +61,12 @@ class LoadTest {
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "files", null,
           null));
       s.pairAndStart();
+      int before = s.alpha.accepted();
       s.alpha.redeployPairing("to-beta", new BridgePairing(com.modcron.node.ServiceRole.LISTEN, null,
           "/beta", s.alpha.address("beta"), null, null, 1, 4));
-      await(() -> TwoServers.up(s.beta, "to-alpha")
+      // up again on a connection alpha took after the redeploy: its hello says the new limit (the
+      // connection before it said none, and is up until it is seen closed)
+      await(() -> s.alpha.accepted() > before && TwoServers.up(s.beta, "to-alpha")
           && TwoServers.side(s.beta, "to-alpha").lastOffers() != null, Duration.ofSeconds(20),
           "up again, alpha taking at most 1 MiB");
       out.deliver(out.message(json("{}")).withAttachment("big.bin", "application/octet-stream",
