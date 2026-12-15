@@ -453,6 +453,41 @@ public final class StandInServer implements AutoCloseable {
   }
 
   private final Map<String, String> texts = new ConcurrentHashMap<>();
+
+  /**
+   * {@return the text with every own secret value of 4 characters or more blanked, as the engine
+   * blanks status lines, logs and events}
+   */
+  String blankSecrets(String text) {
+    if (text == null) {
+      return null;
+    }
+    String out = text;
+    for (String pairing : List.copyOf(pairings.keySet())) {
+      FileSecrets kept = new FileSecrets(dataDir.resolve("secrets").resolve(pairing + ".json"));
+      for (String name : kept.names()) {
+        String value = kept.get(name).orElse("");
+        if (value.length() >= 4) {
+          out = out.replace(value, "*****");
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * {@return every own secret value of every pairing of this server}
+   */
+  public List<String> secretValues() {
+    List<String> values = new ArrayList<>();
+    for (String pairing : List.copyOf(pairings.keySet())) {
+      FileSecrets kept = new FileSecrets(dataDir.resolve("secrets").resolve(pairing + ".json"));
+      for (String name : kept.names()) {
+        kept.get(name).ifPresent(values::add);
+      }
+    }
+    return values;
+  }
   private final java.util.concurrent.atomic.AtomicInteger accepted =
       new java.util.concurrent.atomic.AtomicInteger();
 
@@ -940,7 +975,7 @@ public final class StandInServer implements AutoCloseable {
 
     @Override
     public void statusText(String text) {
-      texts.put(pairing, text);
+      texts.put(pairing, blankSecrets(text));
     }
 
     @Override

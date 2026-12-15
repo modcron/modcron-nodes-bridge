@@ -32,8 +32,6 @@ public final class PairingKeys implements Pairing {
   static final String PASTED = "pasted-code";
   /** What is kept of the last code spent: when, and a digest of its token (never the token). */
   static final String SPENT_CODE = "spent-code";
-  /** The name this side put in the code it made: said where a new code is made. */
-  static final String MAKER_NAME = "maker-name";
   /** Who unpaired and when: "{@code <epoch millis>}", then the other side's name when it did. */
   static final String UNPAIRED = "unpaired";
 
@@ -41,6 +39,12 @@ public final class PairingKeys implements Pairing {
   private final Clock clock;
   private final SecureRandom random;
   private final PairingCode pasted;
+  /**
+   * This side's own name, read when the words of a refused code name the side that made it (always
+   * this side). Never kept as a secret: the engine blanks every secret value wherever it appears,
+   * and a server's own name appears everywhere.
+   */
+  private final java.util.function.Supplier<String> ownName;
   private X25519KeyPair cachedKeys;
   private String cachedFrom;
 
@@ -55,6 +59,23 @@ public final class PairingKeys implements Pairing {
    */
   public PairingKeys(OwnSecrets secrets, String pastedCode, Clock clock, SecureRandom random)
       throws NodeError {
+    this(secrets, pastedCode, clock, random, () -> null);
+  }
+
+  /**
+   * Makes one over the service's secrets, with this side's own name for the words of a refused
+   * code.
+   *
+   * @param secrets the pairing service's own secrets
+   * @param pastedCode the code pasted into the service's settings, or null or blank
+   * @param clock the time
+   * @param random for new keys
+   * @param ownName this side's own name now, or a null name when unknown
+   * @throws NodeError if the pasted code cannot be read, or the secrets cannot be written
+   */
+  public PairingKeys(OwnSecrets secrets, String pastedCode, Clock clock, SecureRandom random,
+      java.util.function.Supplier<String> ownName) throws NodeError {
+    this.ownName = ownName;
     this.secrets = secrets;
     this.clock = clock;
     this.random = random;
@@ -110,7 +131,6 @@ public final class PairingKeys implements Pairing {
     PairingCode code = PairingCode.make(address, keys.publicKey(), name, clock.instant(), random);
     // only the code's expiry and a hash of its token are kept: the code itself goes to the maker
     secrets.put(OPEN_CODE, code.expires().toEpochMilli() + " " + hash(code.token()));
-    secrets.put(MAKER_NAME, name);
     return code;
   }
 
@@ -253,7 +273,7 @@ public final class PairingKeys implements Pairing {
     if (token == null) {
       return PairingWords.notPaired(otherHello.name());
     }
-    String maker = secrets.get(MAKER_NAME).orElse("the side that made it");
+    String maker = maker();
     Optional<OpenCode> open = openCode();
     if (open.isPresent() && open.get().isExpired(clock.instant()) && open.get().tokenMatches(token)) {
       return PairingWords.usedOrExpired(maker);
@@ -271,7 +291,7 @@ public final class PairingKeys implements Pairing {
       return refuseUnknown(otherStaticKey, otherHello);
     }
     if (open.get().isExpired(clock.instant())) {
-      return PairingWords.usedOrExpired(secrets.get(MAKER_NAME).orElse("the side that made it"));
+      return PairingWords.usedOrExpired(maker());
     }
     try {
       secrets.put(OTHER_KEY, Base64.getEncoder().encodeToString(otherStaticKey));
@@ -283,6 +303,12 @@ public final class PairingKeys implements Pairing {
       return "the other side cannot keep the pairing now: " + e.getMessage();
     }
     return null;
+  }
+
+  /** {@return the side that made the codes this side holds: this side itself, by its name} */
+  private String maker() {
+    String name = ownName.get();
+    return name == null || name.isBlank() ? "the side that made it" : name;
   }
 
   private Optional<SpentCode> spent() {

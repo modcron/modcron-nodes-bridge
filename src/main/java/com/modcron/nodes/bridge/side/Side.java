@@ -173,7 +173,8 @@ public final class Side implements AutoCloseable {
     this.host = host;
     this.settings = settings;
     this.clock = clock;
-    this.keys = new PairingKeys(host.secrets(), settings.pastedCode(), clock, random);
+    this.keys = new PairingKeys(host.secrets(), settings.pastedCode(), clock, random,
+        host::serverName);
     this.keysCode = stripped(settings.pastedCode());
     if (settings.role() == Role.CONNECT && address() == null) {
       throw new NodeError("Connecting needs the other side's address: give one, or paste a"
@@ -641,7 +642,7 @@ public final class Side implements AutoCloseable {
         return;
       }
       try {
-        next = new PairingKeys(host.secrets(), now, clock, random);
+        next = new PairingKeys(host.secrets(), now, clock, random, host::serverName);
       } catch (NodeError | RuntimeException e) {
         cannotUse(sentence(e.getMessage()));
         return;
