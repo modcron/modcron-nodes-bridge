@@ -230,6 +230,35 @@ class PairAgainAndLateBridgeInTest {
     }
   }
 
+  /** Point 1: a pasted code that cannot be read is said once, and the pairing stays as it was. */
+  @Test
+  void aPastedCodeThatCannotBeReadIsSaidOnceAndThePairingStays() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "orders", null, null, null), (m, r) -> {});
+      StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "orders", null,
+          null));
+      s.pairAndStart();
+      int accepted = s.alpha.accepted();
+
+      s.beta.pasteCode("to-alpha", "not-a-code");
+      Thread.sleep(3500);
+      assertThat(s.beta.logLines().stream().filter(l -> l.contains("pasted pairing code")))
+          .containsExactly("pairing to-alpha warn: The pasted pairing code cannot be used: This is not a"
+              + " Modcron Bridge pairing code (it should start with \"mcb1:\"). Paste it again,"
+              + " whole. The pairing stays as it was.");
+      assertThat(s.alpha.accepted()).isEqualTo(accepted);
+      assertThat(TwoServers.up(s.beta, "to-alpha")).isTrue();
+      assertThat(s.beta.side("to-alpha").isPaired()).isTrue();
+      out.send(json("{\"n\": 1}"));
+      await(() -> s.alpha.arrived().size() == 1, WITHIN, "still delivers");
+
+      // a good code then pairs again
+      s.beta.pasteCode("to-alpha", s.alpha.side("to-beta").makeCode().text());
+      await(() -> s.alpha.accepted() > accepted && TwoServers.up(s.alpha, "to-beta")
+          && TwoServers.up(s.beta, "to-alpha"), WITHIN, "paired again on the good code");
+    }
+  }
+
   /** Point 1: a new code pasted while paired and up ends the earlier pairing and pairs again. */
   @Test
   void aNewCodePastedWhileUpPairsAgain() throws Exception {

@@ -568,6 +568,22 @@ public final class Side implements AutoCloseable {
 
   // ---- pairing ----
 
+  /** Says once, while the words stay the same, that a pasted code cannot be used. */
+  private void cannotUse(String why) {
+    if (!why.equals(lastCodeProblem)) {
+      lastCodeProblem = why;
+      host.log().warn("The pasted pairing code cannot be used: " + why
+          + " The pairing stays as it was.");
+    }
+  }
+
+  /** {@return words as one sentence: a capital first, a full stop last} */
+  static String sentence(String words) {
+    String w = words == null || words.isBlank() ? "it cannot be used" : words.strip();
+    w = Character.toUpperCase(w.charAt(0)) + w.substring(1);
+    return w.endsWith(".") ? w : w + ".";
+  }
+
   private static String stripped(String code) {
     return code == null || code.isBlank() ? null : code.strip();
   }
@@ -598,13 +614,18 @@ public final class Side implements AutoCloseable {
       }
       PairingKeys next;
       try {
+        // read first, for the parser's own words: what is wrong with the code, and the cure
+        PairingCode.parse(now);
+      } catch (RuntimeException e) {
+        String what = sentence(e.getMessage());
+        // the cure once: the parser's words may already say to copy it again
+        cannotUse(what.contains(" again") ? what : what + " Paste it again, whole.");
+        return;
+      }
+      try {
         next = new PairingKeys(host.secrets(), now, clock, random);
       } catch (NodeError | RuntimeException e) {
-        String words = e.getMessage() == null ? e.toString() : e.getMessage();
-        if (!words.equals(lastCodeProblem)) {
-          lastCodeProblem = words;
-          host.log().warn("The new pairing code cannot be used: " + words);
-        }
+        cannotUse(sentence(e.getMessage()));
         return;
       }
       lastCodeProblem = null;
