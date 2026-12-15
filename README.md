@@ -29,7 +29,8 @@ drops the keys and the connection; it needs a key that may change credentials, a
 Configure key, or while the server is locked down a whole-server key; a strictly locked-down server refuses it to
 every key. A pairing the other side unpaired while connected drops its keys too and says so ("'investor-site'
 unpaired this pairing: make a new pairing code to pair again"). An unpaired connecting pairing stops dialling until a
-new code is made on it or pasted into it (it pairs again within seconds, with no restart); messages waiting in its nodes' inboxes stay for the next pairing.
+new code is made on it or pasted into it (it pairs again within seconds, with no restart); messages waiting in its
+nodes' inboxes stay for the next pairing.
 
 Every Bridge node's status line says its pairing's state: "Up: investor-site", "investor-site offline for 4 min, 120
 waiting", or the words of a refusal (another protocol version, a key not paired). A pairing code that was already used or has
@@ -94,7 +95,10 @@ listener other than the standard one; long runs and cuts.
   unpairs too; a pairing the other side unpaired drops its keys and says so in its status line and in Bridge Status
   (state `unpaired`), also after a restart. An unpaired connecting pairing stops dialling until a new pairing code is
   made on it or pasted into it; messages waiting in its nodes' inboxes stay for the next pairing. An app is told of
-  an unpairing from bridge library 0.2.0 on.
+  an unpairing from bridge library 0.2.0 on. A new pairing code pasted into a running connecting pairing (also through
+  the Server API) pairs again within seconds, with no restart; what waits to be sent goes on the new pairing. A Bridge
+  In added or removed while the pairing is up is offered, or no longer offered, to the other side within about two
+  seconds (before, only after the pairing started again).
 - **0.3.0:** Bridge In has an Arrival details setting: None (as before, and what a saved Bridge In without it
   means), In $bridge (a JSON object payload gets the key `$bridge` with name, pairing, from, call, id and at) or
   Wrapped (the payload becomes those, with what was sent under `payload`). Bridge Out and Bridge Call remove a

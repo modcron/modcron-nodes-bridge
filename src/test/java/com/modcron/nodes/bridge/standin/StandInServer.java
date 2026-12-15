@@ -388,6 +388,17 @@ public final class StandInServer implements AutoCloseable {
     return new FileSecrets(dataDir.resolve("secrets").resolve(pairing + ".json")).names();
   }
 
+  /**
+   * {@return a pairing's own secret as kept, or null}: a test compares it before and after
+   *
+   * @param pairing its name
+   * @param name the secret's name
+   */
+  public String secret(String pairing, String name) {
+    return new FileSecrets(dataDir.resolve("secrets").resolve(pairing + ".json")).get(name)
+        .orElse(null);
+  }
+
   private volatile String secretsRefusal;
 
   /**

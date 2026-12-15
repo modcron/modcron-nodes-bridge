@@ -200,6 +200,18 @@ class PairAgainAndLateBridgeInTest {
       assertThat(out.errors()).isEmpty();
       // paired again in place: the same running side, not a restart
       assertThat(s.beta.side("to-alpha")).isSameAs(running);
+
+      // started again afterwards (the code stays in the settings): paired with the kept keys,
+      // no new key pair and no new code
+      String ownKey = s.beta.secret("to-alpha", "own-key");
+      int accepted = s.alpha.accepted();
+      s.beta.stopPairing("to-alpha");
+      s.beta.startPairing("to-alpha");
+      await(() -> s.alpha.accepted() > accepted && TwoServers.up(s.alpha, "to-beta")
+          && TwoServers.up(s.beta, "to-alpha"), WITHIN, "up again after a restart");
+      assertThat(s.beta.secret("to-alpha", "own-key")).isEqualTo(ownKey);
+      out.send(json("{\"n\": 5}"));
+      await(() -> s.alpha.arrived().size() == 6, WITHIN, "delivers after the restart");
     }
   }
 

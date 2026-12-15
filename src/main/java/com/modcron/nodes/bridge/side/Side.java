@@ -495,8 +495,19 @@ public final class Side implements AutoCloseable {
    * this makes sure a refused one is never the last.
    */
   private void tick() {
-    pairAgainOnANewCode();
-    offerAgainWhenMembersChanged();
+    // a throw would end the scheduled tick for good: each hook is kept apart and said
+    try {
+      pairAgainOnANewCode();
+    } catch (RuntimeException e) {
+      host.log().warn("Pairing again on the pasted code did not finish; tried again in a second: "
+          + e);
+    }
+    try {
+      offerAgainWhenMembersChanged();
+    } catch (RuntimeException e) {
+      host.log().warn("The offers did not go again after the nodes changed; tried again in a"
+          + " second: " + e);
+    }
     showStatus();
     java.util.Set<String> owed = new java.util.LinkedHashSet<>();
     synchronized (finished) {
@@ -528,8 +539,8 @@ public final class Side implements AutoCloseable {
       return;
     }
     if (now != offeredGeneration) {
-      offeredGeneration = now;
       membersChanged();
+      offeredGeneration = now; // only once sent: a throw tries again on the next tick
     }
   }
 
@@ -636,14 +647,18 @@ public final class Side implements AutoCloseable {
               + "'") + ".");
       stopDialling();
     }
-    Session session = current;
-    if (session != null) {
-      session.close("a new pairing code was pasted here: pairing again");
+    try {
+      Session session = current;
+      if (session != null) {
+        session.close("a new pairing code was pasted here: pairing again");
+      }
+      if (status.state() == Status.State.UNPAIRED) {
+        changed(new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(),
+            null));
+      }
+    } finally {
+      dial(); // the new keys are kept: dialling must not depend on what came before
     }
-    if (status.state() == Status.State.UNPAIRED) {
-      changed(new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(), null));
-    }
-    dial();
   }
 
   /**
