@@ -139,8 +139,11 @@ public final class StandInServer implements AutoCloseable {
   private final Map<String, BridgePairing> pairings =
       java.util.Collections.synchronizedMap(new LinkedHashMap<>());
   private final Map<String, StandInNode<?>> senders = new LinkedHashMap<>();
-  private final Map<String, BridgeIn.Config> ins = new LinkedHashMap<>();
-  private final Map<String, Flow> flows = new HashMap<>();
+  private final Map<String, BridgeIn.Config> ins =
+      java.util.Collections.synchronizedMap(new LinkedHashMap<>());
+  /** Moves whenever a node is added or removed, as the engine's members' generation. */
+  private final AtomicLong generation = new AtomicLong();
+  private final Map<String, Flow> flows = new ConcurrentHashMap<>();
   private final Map<String, BridgeStatus.Config> watchers = new LinkedHashMap<>();
   private final Map<String, Running> running = new ConcurrentHashMap<>();
   private final List<Arrived> arrived = new CopyOnWriteArrayList<>();
@@ -306,8 +309,20 @@ public final class StandInServer implements AutoCloseable {
    * @param flow what its flow does
    */
   public void in(String id, BridgeIn.Config config, Flow flow) {
-    ins.put(id, config);
     flows.put(id, flow);
+    ins.put(id, config);
+    generation.incrementAndGet();
+  }
+
+  /**
+   * Removes a Bridge In, as a deploy without it does: the pairing is not started again, its
+   * members' generation moves.
+   *
+   * @param id its id
+   */
+  public void removeIn(String id) {
+    ins.remove(id);
+    generation.incrementAndGet();
   }
 
   /**
@@ -318,6 +333,7 @@ public final class StandInServer implements AutoCloseable {
    */
   public void status(String id, BridgeStatus.Config config) {
     watchers.put(id, config);
+    generation.incrementAndGet();
   }
 
   /**
@@ -763,6 +779,11 @@ public final class StandInServer implements AutoCloseable {
     }
 
     @Override
+    public long membersGeneration() {
+      return generation.get();
+    }
+
+    @Override
     public String pastedCodeNow() {
       BridgePairing now = pairings.get(pairing);
       return now == null ? null : now.pairingCode();
@@ -772,7 +793,11 @@ public final class StandInServer implements AutoCloseable {
     public List<Taker> takers() {
       onTakers.run();
       List<Taker> takers = new ArrayList<>();
-      ins.forEach((id, config) -> {
+      Map<String, BridgeIn.Config> now;
+      synchronized (ins) {
+        now = new LinkedHashMap<>(ins);
+      }
+      now.forEach((id, config) -> {
         if (pairing.equals(config.pairing())) {
           takers.add(new Taker(id, config.name(), config.description(), config.example(),
               !disabled.contains(id), ArrivalDetails.of(config.arrivalDetails())));

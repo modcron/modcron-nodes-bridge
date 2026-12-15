@@ -27,6 +27,13 @@ public interface SideHost {
   List<Taker> takers();
 
   /**
+   * {@return a number that moves whenever this pairing's nodes change (a node added, removed or
+   *     deployed again); the engine's {@code Members.generation()}. A side reads it each second and
+   *     sends its offers again when it moved.}
+   */
+  long membersGeneration();
+
+  /**
    * Hands a message to a Bridge In: into its flow, held for an answer when it is a call. Returns
    * once the message is in the flow.
    *

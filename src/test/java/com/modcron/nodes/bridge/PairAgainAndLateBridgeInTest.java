@@ -273,4 +273,33 @@ class PairAgainAndLateBridgeInTest {
       }
     }
   }
+
+  /** Point 2: a Bridge In removed while up is no longer offered; the others still take. */
+  @Test
+  void aBridgeInRemovedWhileUpIsNoLongerOffered() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "plain", null, null, null), (m, r) -> {});
+      s.alpha.in("a-gone", new BridgeIn.Config("to-beta", "gone", null, null, null),
+          (m, r) -> {});
+      StandInNode<?> toPlain = s.beta.out("b-plain",
+          new BridgeOut.Config("to-alpha", "plain", null, null));
+      StandInNode<?> toGone = s.beta.out("b-gone",
+          new BridgeOut.Config("to-alpha", "gone", null, null));
+      s.pairAndStart();
+      await(() -> TwoServers.side(s.beta, "to-alpha").choices("to").size() == 2, WITHIN,
+          "both offered");
+
+      s.alpha.removeIn("a-gone");
+      await(() -> TwoServers.side(s.beta, "to-alpha").choices("to").stream()
+          .map(c -> c.value()).toList().equals(List.of("plain")), Duration.ofSeconds(5),
+          "only plain offered");
+
+      toGone.send(json("{\"n\": 1}"));
+      toPlain.send(json("{\"n\": 2}"));
+      await(() -> toGone.errors().size() == 1 && s.alpha.arrived().size() == 1, WITHIN,
+          "gone refused in words, plain taken");
+      assertThat(toGone.errors().getFirst().what()).isEqualTo("alpha has nothing that takes 'gone'");
+      assertThat(s.alpha.arrived().getFirst().nodeId()).isEqualTo("a-in");
+    }
+  }
 }

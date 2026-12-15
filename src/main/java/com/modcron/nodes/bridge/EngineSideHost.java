@@ -244,6 +244,11 @@ final class EngineSideHost implements SideHost {
   }
 
   @Override
+  public long membersGeneration() {
+    return view.members().generation();
+  }
+
+  @Override
   public List<Taker> takers() {
     return view.members().all().stream().filter(m -> "bridge-in".equals(m.type()))
         .map(EngineSideHost::taker).toList();

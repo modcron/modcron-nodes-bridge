@@ -157,6 +157,9 @@ public final class Side implements AutoCloseable {
   private volatile Status status;
   private volatile Frame.Offers lastOffers;
   private volatile Frame.Offers ownOffers;
+  /** The members' generation seen at the last tick, and the one the offers were last sent for. */
+  private long seenGeneration;
+  private long offeredGeneration;
 
   /**
    * Makes a side; {@link #start} starts it. A listening side then waits for {@link #accept}.
@@ -196,6 +199,8 @@ public final class Side implements AutoCloseable {
     this.realDialler = dialler;
     this.undialler = (address, openTimeout, inbound) -> dialler.dial(address, openTimeout,
         inbound);
+    this.seenGeneration = host.membersGeneration();
+    this.offeredGeneration = seenGeneration;
     var _ = scheduler.scheduleWithFixedDelay(this::tick, 1, 1, TimeUnit.SECONDS);
   }
 
@@ -491,6 +496,7 @@ public final class Side implements AutoCloseable {
    */
   private void tick() {
     pairAgainOnANewCode();
+    offerAgainWhenMembersChanged();
     showStatus();
     java.util.Set<String> owed = new java.util.LinkedHashSet<>();
     synchronized (finished) {
@@ -500,6 +506,30 @@ public final class Side implements AutoCloseable {
     }
     for (String member : owed) {
       host.offerAgain(member);
+    }
+  }
+
+  /**
+   * The engine says nothing when a node of this pairing is added or removed while it runs (a
+   * deploy does not start the pairing again): its members' generation moves. Once it has held
+   * still for a tick (a deploy may change several nodes), the offers go again, so a Bridge In
+   * added while up takes messages and a removed one is no longer offered; a new Bridge Status
+   * hears the state now.
+   */
+  private void offerAgainWhenMembersChanged() {
+    long now;
+    try {
+      now = host.membersGeneration();
+    } catch (RuntimeException e) {
+      return; // read again on the next tick
+    }
+    if (now != seenGeneration) {
+      seenGeneration = now;
+      return;
+    }
+    if (now != offeredGeneration) {
+      offeredGeneration = now;
+      membersChanged();
     }
   }
 
