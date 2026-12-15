@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.bridge;
+
+import static com.modcron.nodes.bridge.TwoServers.await;
+import static com.modcron.nodes.bridge.TwoServers.json;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.bridge.protocol.session.Dialler;
+import com.modcron.node.Incoming;
+import com.modcron.node.Logger;
+import com.modcron.node.Member;
+import com.modcron.node.MemberGone;
+import com.modcron.node.Members;
+import com.modcron.node.Message;
+import com.modcron.node.NodeMemory;
+import com.modcron.node.OwnSecrets;
+import com.modcron.nodes.bridge.standin.StandInNode;
+import com.modcron.nodes.bridge.standin.StandInServer;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Two points from a two-server run: pairing again after an Unpair, and a Bridge In added while the
+ * pairing is up.
+ */
+class PairAgainAndLateBridgeInTest {
+  private static final Duration WITHIN = Duration.ofSeconds(20);
+
+  @TempDir Path dir;
+
+  /**
+   * What the engine gives a link: settings read afresh on each call, a pasted code merged in from
+   * the service's secrets, and no restart when only a secret changes (as the engine's).
+   */
+  private final class Engine implements EngineSideHost.View {
+    final AtomicReference<BridgePairing> settings;
+    final List<String> warnings = new CopyOnWriteArrayList<>();
+    final Map<String, String> secrets = new TreeMap<>();
+    volatile String text;
+
+    Engine(BridgePairing first) {
+      settings = new AtomicReference<>(first);
+    }
+
+    @Override public String serviceName() { return "to-alpha"; }
+    @Override public Members members() {
+      return new Members() {
+        @Override public long generation() { return 0; }
+        @Override public List<Member> all() { return List.of(); }
+      };
+    }
+    @Override public Logger log() {
+      return new Logger() {
+        @Override public void debug(String message) {}
+        @Override public void info(String message) {}
+        @Override public void warn(String message) { warnings.add(message); }
+        @Override public void error(String message, Throwable cause) { warnings.add(message); }
+      };
+    }
+    @Override public NodeMemory memory() { return NodeMemory.UNCOUNTED; }
+    @Override public void statusText(String words) { text = words; }
+    @Override public String serverId() { return "beta-id"; }
+    @Override public String serverName() { return "beta"; }
+    @Override public Message newMessage(Incoming incoming) {
+      throw new IllegalStateException("no node takes messages here");
+    }
+    @Override public OwnSecrets ownSecrets() {
+      return new OwnSecrets() {
+        @Override public Optional<String> get(String name) {
+          synchronized (secrets) { return Optional.ofNullable(secrets.get(name)); }
+        }
+        @Override public void put(String name, String value) {
+          synchronized (secrets) { secrets.put(name, value); }
+        }
+        @Override public boolean delete(String name) {
+          synchronized (secrets) { return secrets.remove(name) != null; }
+        }
+        @Override public List<String> names() {
+          synchronized (secrets) { return List.copyOf(secrets.keySet()); }
+        }
+      };
+    }
+    @Override public Path pluginData() { return dir.resolve("beta-data"); }
+    @Override public Dialler dialler() { return Dialler.jdk(); }
+  }
+
+  private static boolean linkUp(PairingLink link) {
+    try {
+      return link.side().isUp();
+    } catch (MemberGone e) {
+      return false;
+    }
+  }
+
+  private StandInServer listeningAlpha() throws Exception {
+    StandInServer alpha = new StandInServer("alpha", dir.resolve("alpha"));
+    alpha.pairing("to-beta", TwoServers.listening("beta", null));
+    alpha.start();
+    alpha.redeployPairing("to-beta", TwoServers.listening("beta", alpha.address("beta")));
+    return alpha;
+  }
+
+  /** Point 1: the listening side unpairs, makes a new code, the code is pasted on the link. */
+  @Test
+  void aNewCodePastedAfterTheListeningSideUnpairedConnectsWithoutARestart() throws Exception {
+    try (StandInServer alpha = listeningAlpha()) {
+      Engine engine = new Engine(TwoServers.connecting(alpha.side("to-beta").makeCode().text()));
+      PairingLink link = new PairingLink(Duration.ofMillis(20), Duration.ofMillis(200));
+      link.begin(engine, engine.settings::get);
+      try {
+        await(() -> linkUp(link) && TwoServers.up(alpha, "to-beta"), WITHIN, "first pairing up");
+
+        alpha.side("to-beta").unpair();
+        await(() -> !linkUp(link), WITHIN, "the link is down after the Unpair");
+        Thread.sleep(1500);
+
+        // a new code on the listening side, pasted on the connecting side (a secret: no restart)
+        engine.settings.set(TwoServers.connecting(alpha.side("to-beta").makeCode().text()));
+        try {
+          await(() -> linkUp(link) && TwoServers.up(alpha, "to-beta"), WITHIN, "paired again");
+        } catch (AssertionError e) {
+          throw new AssertionError(e.getMessage() + ": link '" + engine.text + "', alpha '"
+              + alpha.statusText("to-beta") + "', link's warnings " + engine.warnings, e);
+        }
+      } finally {
+        link.stop();
+      }
+    }
+  }
+
+  /** Point 1, the same with a restart of the link after the paste: the way that works today. */
+  @Test
+  void aNewCodePastedAfterAnUnpairConnectsOnceTheLinkIsStartedAgain() throws Exception {
+    try (StandInServer alpha = listeningAlpha()) {
+      Engine engine = new Engine(TwoServers.connecting(alpha.side("to-beta").makeCode().text()));
+      PairingLink link = new PairingLink(Duration.ofMillis(20), Duration.ofMillis(200));
+      link.begin(engine, engine.settings::get);
+      await(() -> linkUp(link) && TwoServers.up(alpha, "to-beta"), WITHIN, "first pairing up");
+      alpha.side("to-beta").unpair();
+      await(() -> !linkUp(link), WITHIN, "the link is down after the Unpair");
+      engine.settings.set(TwoServers.connecting(alpha.side("to-beta").makeCode().text()));
+      link.stop();
+
+      PairingLink again = new PairingLink(Duration.ofMillis(20), Duration.ofMillis(200));
+      again.begin(engine, engine.settings::get);
+      try {
+        await(() -> linkUp(again) && TwoServers.up(alpha, "to-beta"), WITHIN,
+            "paired again after a restart: link '" + engine.text + "', alpha '"
+                + alpha.statusText("to-beta") + "'");
+      } finally {
+        again.stop();
+      }
+    }
+  }
+
+  /** Point 2: a Bridge In added on the listening side while the pairing is up. */
+  @Test
+  void aBridgeInAddedWhileUpTakesMessages() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "plain", null, null, null), (m, r) -> {});
+      StandInNode<?> toPlain = s.beta.out("b-plain",
+          new BridgeOut.Config("to-alpha", "plain", null, null));
+      StandInNode<?> toLate = s.beta.out("b-late",
+          new BridgeOut.Config("to-alpha", "late", null, null));
+      s.pairAndStart();
+      await(() -> TwoServers.side(s.beta, "to-alpha").lastOffers() != null, WITHIN, "offers");
+
+      // added by a deploy while up: the engine moves the members' generation, nothing else
+      s.alpha.in("a-late", new BridgeIn.Config("to-beta", "late", null, null, null),
+          (m, r) -> {});
+      Thread.sleep(2500);
+
+      toPlain.send(json("{\"n\": 1}"));
+      toLate.send(json("{\"n\": 2}"));
+      try {
+        await(() -> s.alpha.arrived().size() == 2, Duration.ofSeconds(10), "both arrived");
+      } catch (AssertionError e) {
+        throw new AssertionError(e.getMessage() + "; arrived at: "
+            + s.alpha.arrived().stream().map(StandInServer.Arrived::nodeId).toList()
+            + "; late's errors: " + toLate.errors().stream().map(x -> x.what()).toList()
+            + ", in its inbox: " + toLate.inboxSize() + "; beta's counts: "
+            + TwoServers.side(s.beta, "to-alpha").counts() + "; beta's last offers: "
+            + TwoServers.side(s.beta, "to-alpha").lastOffers(), e);
+      }
+    }
+  }
+}
