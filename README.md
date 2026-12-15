@@ -90,6 +90,14 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **0.4.1:** A fix release. An Unpair is told to the other side every time: in 0.4.0 the other side sometimes heard
+  only that the connection closed, kept its keys and dialled again, and both sides then said "not paired"; now the
+  side that unpairs waits briefly (at most 2 seconds) for the other side to close, so the word gets through. A side
+  that unpaired goes on saying "Unpaired here": a closing connection or a refused knock no longer replaces it with
+  "not paired", and the same holds for an Unpair while a connection is being set up. An Unpair whose keys the server
+  will not remove yet (its limit on secret writes holds them back) still ends the pairing, and the answer says
+  "Unpaired here, but this side's keys are not removed yet: … Unpair again to remove them." Built on Modcron Bridge
+  for Java 0.2.1 and Node API 0.13.0.
 - **0.4.0:** A pairing code that was already used or has expired is said so, in words, on the side that pasted it
   (in its status line and in Bridge Status), once and not per retry. Unpair tells a connected other side, which
   unpairs too; a pairing the other side unpaired drops its keys and says so in its status line and in Bridge Status
