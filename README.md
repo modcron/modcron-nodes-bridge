@@ -62,8 +62,9 @@ The pairing's logic is free of the engine and reaches it through one port, `Side
 
 ### Building from source
 
-The tests use the bridge library's stand-in (`modcron-bridge` tests jar), which is not published: first run
-`mvn install` in modcron-bridge-java at the matching version, then build this plugin.
+The plugin's tests use the library's stand-in Modcron, from its tests jar, which is not published. Build the library
+first: `mvn -DskipTests install` in modcron-bridge-java at the version in `modcron.bridge.version`, then `mvn verify`
+here.
 
 ## What has been proven, and what not yet
 
