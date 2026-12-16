@@ -147,7 +147,6 @@ public final class Side implements AutoCloseable {
   private final IdBook firstSent;
   private final Sending sending;
   private final Intake intake;
-  private final Hello hello;
   private final Listener listener = new Listener();
   private volatile Connector connector;
   private volatile boolean closed;
@@ -193,8 +192,6 @@ public final class Side implements AutoCloseable {
         out -> host.offerAgain(out.memberId()), settings.firstBusyWait(), host.log()::warn);
     this.intake = new Intake(host, seen, sending, counts, workers,
         settings.maxMessageBytes(), clock);
-    this.hello = new Hello(Session.PROTOCOL_VERSION, Kind.SERVER, host.serverId(),
-        host.serverName(), SOFTWARE, settings.maxMessageBytes(), settings.windowBytes(), null);
     this.status = new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(),
         null);
     Dialler dialler = host.dialler();
@@ -266,8 +263,15 @@ public final class Side implements AutoCloseable {
     }
   }
 
+  /** {@return this side's hello, with the server's name as it is now: a rename shows at once} */
+  private Hello hello() {
+    return new Hello(Session.PROTOCOL_VERSION, Kind.SERVER, host.serverId(), host.serverName(),
+        SOFTWARE, settings.maxMessageBytes(), settings.windowBytes(), null);
+  }
+
   private Session connecting(Link link) {
-    return Session.connecting(link, keys, listener, hello, settings.timing(), scheduler, random);
+    return Session.connecting(link, keys, listener, hello(), settings.timing(), scheduler,
+        random);
   }
 
   /**
@@ -279,7 +283,8 @@ public final class Side implements AutoCloseable {
    * @return its session
    */
   public Session accept(Link link) {
-    return Session.listening(link, keys, listener, hello, settings.timing(), scheduler, random);
+    return Session.listening(link, keys, listener, hello(), settings.timing(), scheduler,
+        random);
   }
 
   /** {@return how this side runs} */

@@ -131,7 +131,7 @@ public final class StandInServer implements AutoCloseable {
     return nodeLines.get(nodeId);
   }
 
-  private final String name;
+  private volatile String name;
   private final Path dataDir;
   private final String serverId;
   private final MovableClock clock = new MovableClock();
@@ -231,6 +231,15 @@ public final class StandInServer implements AutoCloseable {
       Files.writeString(idFile, UUID.randomUUID().toString());
     }
     this.serverId = Files.readString(idFile, StandardCharsets.UTF_8).strip();
+  }
+
+  /**
+   * Renames the server, as its settings may: what each new connection's hello says.
+   *
+   * @param newName the new name
+   */
+  public void rename(String newName) {
+    name = newName;
   }
 
   /** {@return its name} */

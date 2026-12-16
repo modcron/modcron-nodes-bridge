@@ -38,4 +38,20 @@ class OwnNameTest {
       assertThat(branch.statusText("to-hq")).isEqualTo("Up: modcron");
     }
   }
+
+  @Test
+  void aRenamedServerIsCalledByItsNewNameFromItsNextConnection() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.pairAndStart();
+      await(() -> "Up: alpha".equals(s.beta.statusText("to-alpha")), Duration.ofSeconds(5),
+          "beta says 'Up: alpha'");
+      // both renamed while their pairings run: no restart, the next connection says it
+      s.alpha.rename("alpha-hq");
+      s.beta.rename("beta-branch");
+      s.beta.cutConnections();
+      await(() -> "Up: alpha-hq".equals(s.beta.statusText("to-alpha"))
+              && "Up: beta-branch".equals(s.alpha.statusText("to-beta")),
+          Duration.ofSeconds(20), "beta says 'Up: alpha-hq' and alpha 'Up: beta-branch'");
+    }
+  }
 }
