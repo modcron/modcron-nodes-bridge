@@ -132,6 +132,24 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.6.1</version>
+        <executions>
+          <execution>
+            <!-- reads the built jar back: what its manifest says is what the build used -->
+            <id>jar-check</id>
+            <phase>verify</phase>
+            <goals><goal>test</goal></goals>
+            <configuration>
+              <includes><include>**/PluginJarCheck.java</include></includes>
+              <failIfNoTests>true</failIfNoTests>
+              <systemPropertyVariables>
+                <plugin.jar>${project.build.directory}/${project.build.finalName}.jar</plugin.jar>
+                <plugin.version>${project.version}</plugin.version>
+                <node-api.version>${modcron.node-api.version}</node-api.version>
+                <bridge.version>${modcron.bridge.version}</bridge.version>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <!-- The plugin descriptor: read by the server without loading a class. -->
@@ -147,6 +165,8 @@
               <Modcron-Plugin-Repository>modcron/modcron-nodes-bridge</Modcron-Plugin-Repository>
               <!-- also recorded by the Node API's processor (META-INF/modcron/node-api-version); said here too -->
               <Modcron-Node-API-Version>${modcron.node-api.version}</Modcron-Node-API-Version>
+              <!-- the version of Modcron Bridge for Java whose protocol is shaded into this jar -->
+              <Modcron-Bridge-Library-Version>${modcron.bridge.version}</Modcron-Bridge-Library-Version>
             </manifestEntries>
           </archive>
         </configuration>

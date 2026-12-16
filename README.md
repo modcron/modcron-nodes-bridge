@@ -58,7 +58,8 @@ disk as *being handed on* before the flow gets the message:
 
 Needs Java 26 or newer and Maven, with the Modcron Node API and the bridge library (`modcron-bridge-java`, `mvn
 install`) in the local Maven repository: `mvn verify`. The jar carries the bridge protocol, moved under the plugin's
-own package (`com.modcron.nodes.bridge.shaded.protocol`), as a server loads a plugin from its one jar.
+own package (`com.modcron.nodes.bridge.shaded.protocol`), as a server loads a plugin from its one jar. `mvn verify`
+reads the built jar back (`PluginJarCheck`): its manifest says the plugin, Node API and bridge library versions.
 
 The pairing's logic is free of the engine and reaches it through one port, `SideHost` (see
 [docs/adr/0002](docs/adr/0002-engine-free-pairing-core-behind-ports.md)); `EngineSideHost` binds it to Node API 0.17.
