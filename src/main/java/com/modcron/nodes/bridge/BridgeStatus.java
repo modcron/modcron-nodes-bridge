@@ -19,7 +19,7 @@ import java.util.List;
 @NodeType(
     id = "bridge-status",
     name = "Bridge Status",
-    category = "triggers",
+    category = "bridge",
     icon = "plug-connected",
     description =
         "Sends the state of a Bridge pairing once at start, then on every change: {pairing,"

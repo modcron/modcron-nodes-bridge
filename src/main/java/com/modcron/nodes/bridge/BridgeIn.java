@@ -28,7 +28,7 @@ import tools.jackson.databind.JsonNode;
 @NodeType(
     id = "bridge-in",
     name = "Bridge In",
-    category = "triggers",
+    category = "bridge",
     icon = "arrow-bar-to-left",
     takesOutsideInput = true,
     replyConnector = true,

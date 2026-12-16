@@ -18,6 +18,8 @@ connection. The protocol is written down in that repository (`docs/protocol.md`)
 - **Bridge Call**: send and wait for the answer, which comes out of its output.
 - **Bridge Status** (a trigger): the other side came up or went away.
 
+The four nodes are in the Bridge group of the palette.
+
 ## Pairing
 
 One side listens (role *listen*: a path under `/bridge/` on the flows port, and its own address as the other side

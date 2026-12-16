@@ -22,7 +22,7 @@ import java.util.List;
 @NodeType(
     id = "bridge-out",
     name = "Bridge Out",
-    category = "output",
+    category = "bridge",
     icon = "arrow-bar-to-right",
     outputs = {},
     oneWorker = true,

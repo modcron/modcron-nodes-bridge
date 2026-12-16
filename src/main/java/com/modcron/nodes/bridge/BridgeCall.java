@@ -23,7 +23,7 @@ import java.util.List;
 @NodeType(
     id = "bridge-call",
     name = "Bridge Call",
-    category = "general",
+    category = "bridge",
     icon = "arrows-right-left",
     outputs = {"out"},
     oneWorker = true,
