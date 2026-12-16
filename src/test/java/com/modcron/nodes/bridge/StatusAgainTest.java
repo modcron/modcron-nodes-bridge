@@ -101,6 +101,7 @@ class StatusAgainTest {
     final AtomicBoolean broken = new AtomicBoolean();
     final AtomicInteger tries = new AtomicInteger();
     final List<String> taken = new CopyOnWriteArrayList<>();
+    final List<String> refused = new CopyOnWriteArrayList<>();
 
     @Override public String nodeId() { return "w1"; }
     @Override public String name() { return "investor-site status"; }
@@ -119,6 +120,7 @@ class StatusAgainTest {
         throw new NodeError("the node's type failed");
       }
       if (busy.get()) {
+        refused.add(message.payload().get("state").asString());
         throw new Overloaded("the server holds as many message bytes as its memory allows");
       }
       taken.add(message.payload().get("state").asString());
@@ -178,6 +180,50 @@ class StatusAgainTest {
         link.stop();
       }
     }
+  }
+
+  @Test
+  void manyStatesWhileRefusedAreSaidOnceAndTakenOnceTheLatestOnly() throws Exception {
+    try (StandInServer alpha = listeningAlpha()) {
+      Engine engine = new Engine(TwoServers.connecting(alpha.side("to-beta").makeCode().text()));
+      Watcher watcher = new Watcher();
+      engine.members.add(watcher);
+      PairingLink link = new PairingLink(Duration.ofMillis(20), Duration.ofMillis(200));
+      link.begin(engine, () -> engine.settings);
+      try {
+        await(() -> linkUp(link), WITHIN, "up: " + engine.text);
+        // a chatty other side: down and up again, three times, all while the server is busy
+        for (int i = 0; i < 3; i++) {
+          alpha.redeployPairing("to-beta", TwoServers.listening("beta", alpha.address("beta")));
+          await(() -> !linkUp(link), WITHIN, "down after the other side restarted");
+          await(() -> linkUp(link), WITHIN, "up again: " + engine.text);
+        }
+        await(() -> changes(watcher.refused) >= 6, WITHIN,
+            "every change was offered: " + watcher.refused);
+        assertThat(refusalsSaid(engine)).isEqualTo(1);
+
+        watcher.busy.set(false);
+        await(() -> !watcher.taken.isEmpty(), WITHIN, "taken once the server has room");
+        Thread.sleep(1500);
+        assertThat(watcher.taken).containsExactly("up");
+        assertThat(engine.infos).containsOnlyOnce("Bridge Status 'investor-site status' took the"
+            + " state, after it was refused");
+        assertThat(refusalsSaid(engine)).isEqualTo(1);
+      } finally {
+        link.stop();
+      }
+    }
+  }
+
+  /** {@return how many times the state word changed along the list} */
+  private static int changes(List<String> states) {
+    int changes = 0;
+    for (int i = 1; i < states.size(); i++) {
+      if (!states.get(i).equals(states.get(i - 1))) {
+        changes++;
+      }
+    }
+    return changes;
   }
 
   @Test
