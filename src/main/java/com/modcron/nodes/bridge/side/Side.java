@@ -855,6 +855,12 @@ public final class Side implements AutoCloseable {
     public void opened(Session session, Hello other) {
       Session older = current;
       current = session;
+      if (closed) {
+        // stopped while this connection's handshake was under way: close() did not see it, so it
+        // is closed here and the other side connects again to the pairing that runs now
+        session.close("this side is stopping");
+        return;
+      }
       if (older != null && older != session) {
         host.log().info("A newer connection from " + other.name() + " replaced the one before;"
             + " what was in flight goes again on it");

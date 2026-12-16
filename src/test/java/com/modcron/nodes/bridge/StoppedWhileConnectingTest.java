@@ -51,4 +51,15 @@ class StoppedWhileConnectingTest {
       goesDownThenUpOnTheNewPairing(s);
     }
   }
+
+  @Test
+  void aConnectionThatOpensOnAStoppedPairingIsClosedByThePairingItself() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.pairAndStart();
+      // the pairing alone, without the engine closing the stopped pairing's connections
+      s.alpha.leaveConnectionsOpenWhenStopped(true);
+      stopHalfWay(s);
+      goesDownThenUpOnTheNewPairing(s);
+    }
+  }
 }
