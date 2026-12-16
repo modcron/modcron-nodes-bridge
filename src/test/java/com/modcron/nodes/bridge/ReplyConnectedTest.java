@@ -17,6 +17,8 @@ import com.modcron.node.NodeError;
 import com.modcron.node.NodeMemory;
 import com.modcron.node.OutputInfo;
 import com.modcron.node.OwnSecrets;
+import com.modcron.node.Overloaded;
+import com.modcron.node.TriggerDisabled;
 import com.modcron.node.TriggerHost;
 import com.modcron.nodes.bridge.standin.StandInMessage;
 import com.modcron.nodes.bridge.standin.StandInNode;
@@ -30,13 +32,16 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
 
 /**
  * A call into a Bridge In with nothing on its reply connector is refused at once, in words, rather
- * than held until the caller's time runs out; a send is delivered whatever is wired there.
+ * than held until the caller's time runs out; a send is delivered whatever is wired there. Into a
+ * full inbox behind it (the engine refuses the emit whole), a call and a send are held on the
+ * sending side and each taken once there is room; a stop meanwhile finishes and loses nothing.
  *
  * <p>The member hands what it gets to a real {@link BridgeIn} on its own trigger host, as the
  * engine does. A server before Node API 0.17 answers {@code replyConnected()} with {@code true}
@@ -108,6 +113,11 @@ class ReplyConnectedTest {
    */
   private static final class OrdersIn implements Member {
     final AtomicBoolean replyConnected = new AtomicBoolean();
+    /** The next node's inbox is at its limit: the engine refuses an emit whole (Overloaded). */
+    final AtomicBoolean full = new AtomicBoolean();
+    /** The flow was stopped: this handle is stale, as the engine's is (MemberGone). */
+    final AtomicBoolean gone = new AtomicBoolean();
+    final AtomicInteger refused = new AtomicInteger();
     final List<Message> emitted = new CopyOnWriteArrayList<>();
     final List<Message> held = new CopyOnWriteArrayList<>();
     final BridgeIn node = new BridgeIn();
@@ -122,10 +132,12 @@ class ReplyConnectedTest {
           case "config" -> config;
           case "outputs" -> List.of(new OutputInfo("out", true, List.of()));
           case "emit" -> {
+            refuseWhenFull();
             emitted.add((Message) args[1]);
             yield null;
           }
           case "emitHeld" -> {
+            refuseWhenFull();
             Message m = (Message) args[1];
             held.add(m);
             // wired, the flow answers at once; unwired, nothing ever answers: the caller waits
@@ -138,6 +150,19 @@ class ReplyConnectedTest {
           default -> throw new UnsupportedOperationException(method.getName());
         });
 
+    private void refuseWhenFull() {
+      if (full.get()) {
+        refused.incrementAndGet();
+        throw new Overloaded("the next node's inbox holds as many messages as it may");
+      }
+    }
+
+    private void goneWhenStopped() {
+      if (gone.get()) {
+        throw new MemberGone("'orders in' is no longer deployed; read the members again");
+      }
+    }
+
     @Override public String nodeId() { return "in1"; }
     @Override public String name() { return "orders in"; }
     @Override public String namespaceId() { return "ns"; }
@@ -148,10 +173,11 @@ class ReplyConnectedTest {
     @Override public void serve(JsonNode request, Duration deadline, HeldCaller caller) {}
 
     @Override public void emit(Message message) throws NodeError {
+      goneWhenStopped();
       try {
         node.emit(host, message);
-      } catch (NodeError e) {
-        throw e;
+      } catch (NodeError | TriggerDisabled e) {
+        throw e; // the engine passes the member's own refusals on as they are
       } catch (Exception e) {
         throw new NodeError("'orders in' failed: " + e.getMessage(), e);
       }
@@ -159,10 +185,11 @@ class ReplyConnectedTest {
 
     @Override public void call(Message message, Duration deadline, HeldCaller caller)
         throws NodeError {
+      goneWhenStopped();
       try {
-        node.call(host, message, deadline, caller); // the engine passes a NodeError on as it is
-      } catch (NodeError e) {
-        throw e;
+        node.call(host, message, deadline, caller);
+      } catch (NodeError | TriggerDisabled e) {
+        throw e; // the engine passes the member's own refusals on as they are
       } catch (Exception e) {
         throw new NodeError("'orders in' failed: " + e.getMessage(), e);
       }
@@ -178,7 +205,8 @@ class ReplyConnectedTest {
   }
 
   private interface Body {
-    void run(StandInNode<?> call, StandInNode<?> out, OrdersIn orders) throws Exception;
+    void run(StandInNode<?> call, StandInNode<?> out, OrdersIn orders, Engine engine,
+        PairingLink link) throws Exception;
   }
 
   /**
@@ -186,10 +214,15 @@ class ReplyConnectedTest {
    * has the Bridge In 'orders'.
    */
   private void withPairing(boolean replyConnected, Body body) throws Exception {
+    withPairing(replyConnected, CALL_TIME, body);
+  }
+
+  private void withPairing(boolean replyConnected, Duration callTime, Body body)
+      throws Exception {
     try (StandInServer alpha = new StandInServer("alpha", dir.resolve("alpha"))) {
       alpha.pairing("to-beta", TwoServers.listening("beta", null));
       StandInNode<?> call = alpha.call("a-call",
-          new BridgeCall.Config("to-beta", "orders", null, null, CALL_TIME));
+          new BridgeCall.Config("to-beta", "orders", null, null, callTime));
       StandInNode<?> out = alpha.out("a-out",
           new BridgeOut.Config("to-beta", "orders", null, null));
       alpha.start();
@@ -203,7 +236,7 @@ class ReplyConnectedTest {
       try {
         await(() -> linkUp(link), WITHIN, "up: " + engine.text);
         await(() -> TwoServers.side(alpha, "to-beta").lastOffers() != null, WITHIN, "offers");
-        body.run(call, out, orders);
+        body.run(call, out, orders, engine, link);
       } finally {
         link.stop();
       }
@@ -212,7 +245,7 @@ class ReplyConnectedTest {
 
   @Test
   void aCallWithNothingOnTheReplyConnectorIsRefusedAtOnceInWords() throws Exception {
-    withPairing(false, (call, out, orders) -> {
+    withPairing(false, (call, out, orders, engine, link) -> {
       long start = System.nanoTime();
       call.send(json("{\"n\": 1}"));
       await(() -> call.errors().size() == 1, WITHIN, "the refusal");
@@ -230,7 +263,7 @@ class ReplyConnectedTest {
 
   @Test
   void aCallWithTheReplyConnectorWiredIsHeldAndAnsweredAsBefore() throws Exception {
-    withPairing(true, (call, out, orders) -> {
+    withPairing(true, (call, out, orders, engine, link) -> {
       call.send(json("{\"n\": 1}"));
       await(() -> call.out().size() == 1, WITHIN, "the answer: " + call.errors());
       assertThat(call.out().getFirst().message().payload().get("ok").asBoolean()).isTrue();
@@ -241,7 +274,7 @@ class ReplyConnectedTest {
 
   @Test
   void aRedeployThatWiresTheReplyConnectorIsReadOnTheNextCall() throws Exception {
-    withPairing(false, (call, out, orders) -> {
+    withPairing(false, (call, out, orders, engine, link) -> {
       call.send(json("{\"n\": 1}"));
       await(() -> call.errors().size() == 1, WITHIN, "the refusal");
       orders.replyConnected.set(true); // the flow redeployed, this node kept running
@@ -254,11 +287,73 @@ class ReplyConnectedTest {
 
   @Test
   void aSendWithNothingOnTheReplyConnectorIsStillDelivered() throws Exception {
-    withPairing(false, (call, out, orders) -> {
+    withPairing(false, (call, out, orders, engine, link) -> {
       out.send(json("{\"n\": 1}"));
       await(() -> orders.emitted.size() == 1, WITHIN, "delivered");
       assertThat(orders.emitted.getFirst().payload().get("n").asInt()).isEqualTo(1);
       assertThat(out.errors()).isEmpty();
+      assertThat(orders.held).isEmpty();
+    });
+  }
+
+  @Test
+  void aSendAndACallIntoAFullInboxAreHeldAndEachTakenOnceThereIsRoom() throws Exception {
+    // the call's time outlasts the busy waits, which double each time (1 s, 2 s, 4 s, ...)
+    withPairing(true, Duration.ofSeconds(90), (call, out, orders, engine, link) -> {
+      orders.full.set(true);
+      out.send(json("{\"n\": 1}"));
+      call.send(json("{\"n\": 2}"));
+      // refused whole, said busy: both held on the sending side and offered again, not lost
+      await(() -> orders.refused.get() >= 4, WITHIN, "offered again: " + orders.refused.get());
+      assertThat(orders.emitted).isEmpty();
+      assertThat(orders.held).isEmpty();
+      assertThat(out.errors()).isEmpty();
+      assertThat(call.errors()).isEmpty();
+      assertThat(out.inboxSize()).isEqualTo(1);
+
+      orders.full.set(false);
+      try {
+        await(() -> orders.emitted.size() == 1 && call.out().size() == 1,
+            Duration.ofSeconds(60), "taken once there is room");
+      } catch (AssertionError e) {
+        throw new AssertionError(e.getMessage() + ": emitted " + orders.emitted.size() + ", held "
+            + orders.held.size() + ", answered " + call.out().size() + ", refused "
+            + orders.refused.get() + ", call errors " + call.errors(), e);
+      }
+      Thread.sleep(1500);
+      assertThat(orders.emitted).hasSize(1);
+      assertThat(orders.held).hasSize(1);
+      assertThat(call.errors()).isEmpty();
+      await(() -> out.inboxSize() == 0, WITHIN, "the send leaves Bridge Out's inbox");
+    });
+  }
+
+  @Test
+  void aStopWhileTheInboxIsFullFinishesAndTheSendWaitsTheCallEndsInWords() throws Exception {
+    Duration callTime = Duration.ofSeconds(4);
+    withPairing(true, callTime, (call, out, orders, engine, link) -> {
+      orders.full.set(true);
+      out.send(json("{\"n\": 1}"));
+      call.send(json("{\"n\": 2}"));
+      await(() -> orders.refused.get() >= 2, WITHIN, "refused: " + orders.refused.get());
+
+      // the flow stops: its handle goes stale and it leaves the members
+      orders.gone.set(true);
+      engine.members.clear();
+      // then the pairing stops too; neither waits for the full inbox
+      long start = System.nanoTime();
+      Thread stopping = Thread.ofVirtual().start(link::stop);
+      stopping.join(Duration.ofSeconds(10));
+      assertThat(stopping.isAlive()).as("the stop finished").isFalse();
+      assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(6));
+
+      // the call ends by its own time, in words; the send stays in Bridge Out's inbox
+      await(() -> call.errors().size() == 1, WITHIN, "the call ends");
+      assertThat(call.errors().getFirst().what()).contains("no answer within 4 s");
+      assertThat(call.out()).isEmpty();
+      assertThat(out.errors()).isEmpty();
+      assertThat(out.inboxSize()).isEqualTo(1);
+      assertThat(orders.emitted).isEmpty();
       assertThat(orders.held).isEmpty();
     });
   }
