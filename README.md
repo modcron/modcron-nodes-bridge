@@ -4,7 +4,8 @@
 only against a stand-in (see "On two real servers" and "Not yet tried on real servers" below). Expect changes before 1.0.
 
 **Requires** a Modcron server with Node API 0.17 or newer (action answers: Make pairing code hands the code back
-only to whoever pressed it, and needs Configure; Unpair needs what changing a credential needs).
+only to whoever pressed it, and needs Configure; Unpair needs what changing a credential needs). A server with an
+older Node API stays on Bridge 0.4.2.
 
 A Modcron plugin that joins a Modcron server to another Modcron server, or to an app using
 [Modcron Bridge for Java](https://github.com/modcron/modcron-bridge-java), by one paired, encrypted, reliable
@@ -100,7 +101,7 @@ listener other than the standard one; long runs and cuts.
   instead of waiting until its time runs out; a send is delivered as before. The four Bridge nodes are in the
   palette's own Bridge group. The jar's manifest says which Modcron Bridge for Java is inside
   (`Modcron-Bridge-Library-Version`). Built on Modcron Bridge for Java 0.2.1 and Node API 0.17; needs a server of
-  Node API 0.17 or later.
+  Node API 0.17 or later; a server with an older Node API stays on 0.4.2.
 - **0.4.2:** A fix release. A Bridge Status node no longer misses a state while the server is busy: when a state
   could not be taken in (the server holds as much as its memory allows, or the node is switched off or being
   deployed again), it was lost and the node kept showing the old one until the next change; now the latest state is
