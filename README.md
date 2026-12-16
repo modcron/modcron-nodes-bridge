@@ -3,7 +3,7 @@
 **Beta (0.x):** in the Modcron catalogue, not bundled in the image. Tried server to server; with an app so far
 only against a stand-in (see "On two real servers" and "Not yet tried on real servers" below). Expect changes before 1.0.
 
-**Requires** a Modcron server with Node API 0.13 or newer (action answers: Make pairing code hands the code back
+**Requires** a Modcron server with Node API 0.17 or newer (action answers: Make pairing code hands the code back
 only to whoever pressed it, and needs Configure; Unpair needs what changing a credential needs).
 
 A Modcron plugin that joins a Modcron server to another Modcron server, or to an app using
@@ -12,6 +12,7 @@ connection. The protocol is written down in that repository (`docs/protocol.md`)
 
 - **Bridge pairing** (a service): one pairing, listening or connecting, made with a pairing code.
 - **Bridge In** (a trigger): something arrives from the other side; its reply connector answers a waiting call.
+  With nothing connected there, a call is refused at once, and the caller is told so in words.
 - **Bridge Out**: send to a name the other side takes; acknowledged before the next is sent. Until then the message
   stays in the node's inbox, saved across a restart. When the other side is offline: Wait, Drop or Error.
 - **Bridge Call**: send and wait for the answer, which comes out of its output.
@@ -58,7 +59,7 @@ install`) in the local Maven repository: `mvn verify`. The jar carries the bridg
 own package (`com.modcron.nodes.bridge.shaded.protocol`), as a server loads a plugin from its one jar.
 
 The pairing's logic is free of the engine and reaches it through one port, `SideHost` (see
-[docs/adr/0002](docs/adr/0002-engine-free-pairing-core-behind-ports.md)); `EngineSideHost` binds it to Node API 0.13.
+[docs/adr/0002](docs/adr/0002-engine-free-pairing-core-behind-ports.md)); `EngineSideHost` binds it to Node API 0.17.
 
 ### Building from source
 
@@ -71,7 +72,7 @@ here.
 **On a stand-in engine** (`mvn verify`, 37 tests, `src/test/.../standin`): two servers bridged over real WebSockets
 through a proxy cutting at random, each restarted mid-run, 25,000 messages (100,000 with `-Dbridge.messages`): none
 lost, none twice, in order per name; half-open cuts; a full disk on either side (receiving: nothing taken, busy in words, then every message once; sending: goes on, says so); a stop while handing a message on (handed on again, marked, never lost); damaged and cut-off frames and a slow writer (each ending the link in words or holding it back, none lost, none twice); offline under Wait, Drop and Error; the sending server restarted with messages waiting and its pairing starting after its nodes; calls both ways; a 16 MiB
-attachment; a message too large refused in words; a slow receiver and a switched-off Bridge In; a newer protocol
+attachment; a message too large refused in words; a slow receiver and a switched-off Bridge In; a call into a Bridge In with nothing on its reply connector, refused at once; a newer protocol
 refused in words; a server bridged to an app on the bridge library.
 
 **On two real servers** (`scripts/two-server-proof.py <server jar> <plugin jar> <work folder>`, only the Server API):
@@ -81,7 +82,7 @@ through Bridge In's reply connector; with the listening server stopped, Error fa
 delivered, and three Wait sends delivered once each after its restart; the receiving server's message history
 showing the hops the message made on the sending server; the connecting server restarted with messages waiting.
 
-**Not yet tried on real servers:** attachments; Bridge Status; Unpair; a pairing with an app; a busy or switched-off Bridge In (backpressure); the largest-message and window settings; `wss://` and a
+**Not yet tried on real servers:** attachments; Bridge Status; Unpair; a pairing with an app; a busy or switched-off Bridge In (backpressure); a call into a Bridge In with nothing on its reply connector; the largest-message and window settings; `wss://` and a
 listener other than the standard one; long runs and cuts.
 
 ## Later

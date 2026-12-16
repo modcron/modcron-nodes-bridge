@@ -9,12 +9,15 @@ import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
 import com.modcron.node.FormView;
+import com.modcron.node.HeldCaller;
+import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
 import com.modcron.node.Problem;
 import com.modcron.node.Served;
 import com.modcron.node.TriggerHost;
 import com.modcron.node.TriggerNode;
+import java.time.Duration;
 import java.util.List;
 import tools.jackson.databind.JsonNode;
 
@@ -34,8 +37,8 @@ import tools.jackson.databind.JsonNode;
             + " trace, tags, priority, attachments and the hops it made over there. It is"
             + " acknowledged once it is in this flow, and never taken twice. A call (from Bridge"
             + " Call on the other server, or an app's call) is answered by what reaches the reply"
-            + " connector; with nothing connected there, the caller is told so in words when its"
-            + " time runs out. The name, description and example are what the other side's nodes"
+            + " connector; with nothing connected there, the call is refused at once and the"
+            + " caller is told so in words. The name, description and example are what the other side's nodes"
             + " offer in their drop-downs.")
 public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.Config> {
 
@@ -93,6 +96,28 @@ public class BridgeIn implements TriggerNode<BridgeIn.Config>, Served<BridgeIn.C
   @Override
   public void stop(TriggerHost<Config> host) {
     NodeLines.unwatch(host);
+  }
+
+  /**
+   * A call from the other side: held until what reaches the reply connector answers it, or refused
+   * at once when nothing in the deployed flow is connected there (read per call: a redeploy that
+   * keeps this node running may change it).
+   *
+   * @throws NodeError nothing is connected to the reply connector, in words for the caller
+   */
+  @Override
+  public void call(TriggerHost<Config> host, Message message, Duration deadline,
+      HeldCaller caller) throws Exception {
+    if (!host.replyConnected()) {
+      throw new NodeError(noReplyConnected(host.config().name()));
+    }
+    Served.super.call(host, message, deadline, caller);
+  }
+
+  /** {@return the words a call is refused with when nothing is on the reply connector} */
+  static String noReplyConnected(String name) {
+    return "nothing is connected to the reply connector of '" + (name == null ? "" : name.strip())
+        + "'; this call gets no answer";
   }
 
   @Override
