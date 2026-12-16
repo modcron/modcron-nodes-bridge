@@ -192,10 +192,14 @@ class StatusAgainTest {
       link.begin(engine, () -> engine.settings);
       try {
         await(() -> linkUp(link), WITHIN, "up: " + engine.text);
-        // a chatty other side: down and up again, three times, all while the server is busy
+        // a chatty other side: down and up again, three times, all while the server is busy;
+        // each down is awaited as the state the watcher was offered, not by looking at the link,
+        // which may be down for less time than a look takes and up again before the next one
         for (int i = 0; i < 3; i++) {
+          int downs = wentDown(watcher.refused);
           alpha.redeployPairing("to-beta", TwoServers.listening("beta", alpha.address("beta")));
-          await(() -> !linkUp(link), WITHIN, "down after the other side restarted");
+          await(() -> wentDown(watcher.refused) > downs, WITHIN,
+              "down offered after the other side restarted: " + watcher.refused);
           await(() -> linkUp(link), WITHIN, "up again: " + engine.text);
         }
         await(() -> changes(watcher.refused) >= 6, WITHIN,
@@ -213,6 +217,17 @@ class StatusAgainTest {
         link.stop();
       }
     }
+  }
+
+  /** {@return how many times the list goes from another state to down} */
+  private static int wentDown(List<String> states) {
+    int downs = 0;
+    for (int i = 0; i < states.size(); i++) {
+      if (states.get(i).equals("down") && (i == 0 || !states.get(i - 1).equals("down"))) {
+        downs++;
+      }
+    }
+    return downs;
   }
 
   /** {@return how many times the state word changed along the list} */

@@ -158,8 +158,61 @@ public final class StandInServer implements AutoCloseable {
   private Tomcat tomcat;
   private int port;
 
-  /** A running pairing: its side and, when it listens, its WebSockets. */
-  private record Running(Side side, WebSocketHandler listening) {}
+  /**
+   * A running pairing: its side, its listening handler (null when it connects), and the
+   * connections that handler took, closed when the pairing stops, as the engine closes an
+   * endpoint's connections.
+   */
+  private record Running(Side side, WebSocketHandler listening, Set<Connection> taken) {
+    Running(Side side, WebSocketHandler listening) {
+      this(side, listening, ConcurrentHashMap.newKeySet());
+    }
+  }
+
+  private volatile boolean leaveConnectionsOpenWhenStopped;
+
+  /** From which frame on a new connection's incoming frames are held back; 0: none are. */
+  private volatile int holdFramesFrom;
+  private final List<Runnable> heldFrames = new ArrayList<>();
+
+  /**
+   * Holds back what each new connection to a listening pairing receives, from its {@code n}-th
+   * frame on, until {@link #releaseHeldFrames}: a handshake can be stopped half way, the other side
+   * already up and this one not yet.
+   *
+   * @param n the first frame held, counted from 1 per connection; 0 holds none
+   */
+  public void holdFramesFrom(int n) {
+    holdFramesFrom = n;
+  }
+
+  /** Hands on the frames held back, in order, and holds no more. */
+  public void releaseHeldFrames() {
+    List<Runnable> held;
+    synchronized (heldFrames) {
+      holdFramesFrom = 0;
+      held = List.copyOf(heldFrames);
+      heldFrames.clear();
+    }
+    held.forEach(Runnable::run);
+  }
+
+  /** {@return how many frames are held back now} */
+  public int heldFrames() {
+    synchronized (heldFrames) {
+      return heldFrames.size();
+    }
+  }
+
+  /**
+   * Leaves the connections a listening pairing took open when it stops, instead of closing them
+   * as the engine does: what the pairing does with one on its own is then seen.
+   *
+   * @param leave whether a stopped pairing's connections stay open
+   */
+  public void leaveConnectionsOpenWhenStopped(boolean leave) {
+    leaveConnectionsOpenWhenStopped = leave;
+  }
 
   /**
    * Makes a stand-in server with its data in a folder (kept across {@link #stop} and {@link
@@ -602,6 +655,12 @@ public final class StandInServer implements AutoCloseable {
     Running r = running.remove(pairing);
     if (r != null) {
       r.side().close();
+      if (!leaveConnectionsOpenWhenStopped) {
+        for (Connection c : List.copyOf(r.taken())) {
+          c.close(1013, "The endpoint stopped: connect again shortly"); // as the engine
+          r.taken().remove(c);
+        }
+      }
     }
   }
 
@@ -705,7 +764,8 @@ public final class StandInServer implements AutoCloseable {
     @Override
     public void onOpen(Session session, EndpointConfig config) {
       String path = session.getPathParameters().get("path");
-      WebSocketHandler handler = server.listening(path);
+      Running taking = server.listening(path);
+      WebSocketHandler handler = taking == null ? null : taking.listening();
       if (handler == null) {
         try {
           session.close(new CloseReason(CloseReason.CloseCodes.CANNOT_ACCEPT,
@@ -718,19 +778,38 @@ public final class StandInServer implements AutoCloseable {
       server.accepted.incrementAndGet();
       session.setMaxBinaryMessageBufferSize(70_000);
       Connection connection = new Connection(session, path, server.queueDelay);
+      connection.taker = taking;
       session.getUserProperties().put("connection", connection);
+      taking.taken().add(connection);
+      int holdFrom = server.holdFramesFrom;
+      java.util.concurrent.atomic.AtomicInteger frames =
+          new java.util.concurrent.atomic.AtomicInteger();
       session.addMessageHandler(ByteBuffer.class, (MessageHandler.Whole<ByteBuffer>) data -> {
         byte[] bytes = new byte[data.remaining()];
         data.get(bytes);
+        if (holdFrom > 0 && frames.incrementAndGet() >= holdFrom) {
+          synchronized (server.heldFrames) {
+            if (server.holdFramesFrom > 0) {
+              server.heldFrames.add(() -> handler.binary(connection, bytes));
+              return;
+            }
+          }
+        }
         handler.binary(connection, bytes);
       });
       handler.opened(connection);
       connection.handler = handler;
+      if (!server.running.containsValue(taking) && !server.leaveConnectionsOpenWhenStopped) {
+        connection.close(1013, "The endpoint stopped: connect again shortly"); // stopped meanwhile
+      }
     }
 
     @Override
     public void onClose(Session session, CloseReason reason) {
       Connection connection = (Connection) session.getUserProperties().get("connection");
+      if (connection != null && connection.taker != null) {
+        connection.taker.taken().remove(connection);
+      }
       if (connection != null && connection.handler != null) {
         connection.handler.closed(connection, reason.getCloseCode().getCode(),
             reason.getReasonPhrase());
@@ -752,6 +831,8 @@ public final class StandInServer implements AutoCloseable {
     private final java.util.concurrent.LinkedBlockingQueue<byte[]> queued =
         new java.util.concurrent.LinkedBlockingQueue<>();
     volatile WebSocketHandler handler;
+    /** The pairing that took it. */
+    volatile Running taker;
 
     Connection(Session session, String path, Duration queueDelay) {
       this.session = session;
@@ -841,11 +922,11 @@ public final class StandInServer implements AutoCloseable {
     }
   }
 
-  WebSocketHandler listening(String path) {
+  private Running listening(String path) {
     for (Map.Entry<String, Running> e : running.entrySet()) {
       BridgePairing settings = pairings.get(e.getKey());
       if (e.getValue().listening() != null && ("/" + path).equals(settings.path())) {
-        return e.getValue().listening();
+        return e.getValue();
       }
     }
     return null;
