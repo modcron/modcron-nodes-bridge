@@ -95,6 +95,12 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **Next:** A call into a Bridge In with nothing connected to its reply connector is refused at once, and the
+  caller is told so in words ("nothing is connected to the reply connector of 'orders'; this call gets no answer"),
+  instead of waiting until its time runs out; a send is delivered as before. The four Bridge nodes are in the
+  palette's own Bridge group. The jar's manifest says which Modcron Bridge for Java is inside
+  (`Modcron-Bridge-Library-Version`). Built on Modcron Bridge for Java 0.2.1 and Node API 0.17; needs a server of
+  Node API 0.17 or later.
 - **0.4.2:** A fix release. A Bridge Status node no longer misses a state while the server is busy: when a state
   could not be taken in (the server holds as much as its memory allows, or the node is switched off or being
   deployed again), it was lost and the node kept showing the old one until the next change; now the latest state is
