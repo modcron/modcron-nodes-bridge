@@ -91,6 +91,13 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **0.4.2:** A fix release. A Bridge Status node no longer misses a state while the server is busy: when a state
+  could not be taken in (the server holds as much as its memory allows, or the node is switched off or being
+  deployed again), it was lost and the node kept showing the old one until the next change; now the latest state is
+  offered again every second until the node takes it. The log says so once ("… offered again every second until it
+  takes it") and once more when it gets through, however many states come in between. Building from source says to
+  build the library first, since the plugin's tests use its stand-in Modcron. Built on Modcron Bridge for Java 0.2.1
+  and Node API 0.13.0.
 - **0.4.1:** A fix release. An Unpair is told to the other side every time: in 0.4.0 the other side sometimes heard
   only that the connection closed, kept its keys and dialled again, and both sides then said "not paired"; now the
   side that unpairs waits briefly (at most 2 seconds) for the other side to close, so the word gets through. A side
