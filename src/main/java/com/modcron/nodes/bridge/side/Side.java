@@ -27,6 +27,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -473,7 +474,7 @@ public final class Side implements AutoCloseable {
       greeted.retainAll(watchers);
       for (String watcher : watchers) {
         if (greeted.add(watcher)) {
-          host.emitStatus(watcher, now);
+          sendState(watcher, now);
         }
       }
     }
@@ -485,9 +486,57 @@ public final class Side implements AutoCloseable {
       synchronized (greeted) {
         greeted.add(watcher);
       }
-      host.emitStatus(watcher, next);
+      sendState(watcher, next);
     }
     showStatus();
+  }
+
+  /** Orders the states sent to Bridge Status nodes, and guards {@link #owedStates}. */
+  private final Object stateSends = new Object();
+
+  /**
+   * Per Bridge Status node, the latest state it did not take now (busy, switched off, just
+   * redeployed), with the node's name: offered again each second until it takes it.
+   */
+  private final Map<String, Owed> owedStates = new HashMap<>();
+
+  /** A state a Bridge Status node did not take yet, and the node's name for the log. */
+  private record Owed(Status state, String node) {}
+
+  /**
+   * Sends a state to a Bridge Status node. One it does not take now stays owed, the latest only,
+   * and is said once per run of refusals; when it gets through after them, that is said too.
+   */
+  private void sendState(String watcher, Status state) {
+    synchronized (stateSends) {
+      Owed before = owedStates.get(watcher);
+      try {
+        boolean taken = host.emitStatus(watcher, state);
+        owedStates.remove(watcher);
+        if (taken && before != null) {
+          host.log().info("Bridge Status '" + before.node() + "' took the state now");
+        }
+      } catch (StatusRefused e) {
+        owedStates.put(watcher, new Owed(state, e.node()));
+        if (before == null) {
+          host.log().warn("Bridge Status '" + e.node() + "' did not take the state: "
+              + e.getMessage() + "; it is offered again each second until it takes it");
+        }
+      }
+    }
+  }
+
+  /** Offers each owed state again; a node no longer among the members drops its own. */
+  private void sendOwedStates() {
+    synchronized (stateSends) {
+      if (owedStates.isEmpty()) {
+        return;
+      }
+      owedStates.keySet().retainAll(host.watchers());
+      for (Map.Entry<String, Owed> owed : List.copyOf(owedStates.entrySet())) {
+        sendState(owed.getKey(), owed.getValue().state());
+      }
+    }
   }
 
   /**
@@ -508,6 +557,12 @@ public final class Side implements AutoCloseable {
     } catch (RuntimeException e) {
       host.log().warn("What this side offers was not sent again after the nodes changed; trying"
           + " again in a second: " + cause(e));
+    }
+    try {
+      sendOwedStates();
+    } catch (RuntimeException e) {
+      host.log().warn("The states Bridge Status nodes did not take were not offered again;"
+          + " trying again in a second: " + cause(e));
     }
     showStatus();
     java.util.Set<String> owed = new java.util.LinkedHashSet<>();

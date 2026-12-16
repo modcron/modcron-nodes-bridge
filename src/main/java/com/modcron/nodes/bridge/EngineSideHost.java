@@ -23,6 +23,7 @@ import com.modcron.nodes.bridge.side.ArrivalDetails;
 import com.modcron.nodes.bridge.side.NotTaken;
 import com.modcron.nodes.bridge.side.SideHost;
 import com.modcron.nodes.bridge.side.Status;
+import com.modcron.nodes.bridge.side.StatusRefused;
 import com.modcron.nodes.bridge.side.Taker;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -333,17 +334,23 @@ final class EngineSideHost implements SideHost {
   }
 
   @Override
-  public void emitStatus(String memberId, Status status) {
+  public boolean emitStatus(String memberId, Status status) throws StatusRefused {
     for (Member member : view.members().all()) {
       if (member.nodeId().equals(memberId)) {
         try {
           member.emit(StatusPayload.message(view, status));
-        } catch (NodeError | TriggerDisabled e) {
+          return true;
+        } catch (TriggerDisabled e) {
+          // busy (Overloaded), switched off, or redeployed (MemberGone): not taken now
+          throw new StatusRefused(member.name(), e.getMessage());
+        } catch (NodeError e) {
           view.log().warn("Bridge Status '" + member.name() + "' did not take the state: "
               + e.getMessage());
+          return false;
         }
       }
     }
+    return false;
   }
 
   @Override

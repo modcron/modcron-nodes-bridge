@@ -1017,7 +1017,7 @@ public final class StandInServer implements AutoCloseable {
     }
 
     @Override
-    public void emitStatus(String memberId, Status status) {
+    public boolean emitStatus(String memberId, Status status) {
       var payload = tools.jackson.databind.node.JsonNodeFactory.instance.objectNode();
       payload.put("pairing", status.pairing());
       payload.put("state", status.state().word());
@@ -1031,6 +1031,7 @@ public final class StandInServer implements AutoCloseable {
       }
       statuses.add(new Arrived(memberId, new StandInMessage(newId("m"), null, newId("t"),
           payload, Set.of(), 5, Map.of(), null, List.of(), null, 0)));
+      return true;
     }
 
     @Override

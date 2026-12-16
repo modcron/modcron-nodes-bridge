@@ -63,8 +63,11 @@ public interface SideHost {
    *
    * @param memberId the node
    * @param status the state
+   * @return true if the node took it; false if it failed for good (the host has said why) or the
+   *     node is not one of the members
+   * @throws StatusRefused the node did not take it now: the side offers it again
    */
-  void emitStatus(String memberId, Status status);
+  boolean emitStatus(String memberId, Status status) throws StatusRefused;
 
   /**
    * The pairing's status line in the Services view and Monitor.
