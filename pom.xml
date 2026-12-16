@@ -5,7 +5,7 @@
   <groupId>com.modcron</groupId>
   <!-- The plugin id (Modcron-Plugin-Id) is this artifact id: permanent. -->
   <artifactId>modcron-nodes-bridge</artifactId>
-  <version>0.4.2</version>
+  <version>0.5.0</version>
   <name>Modcron Bridge nodes</name>
   <description>Joins a Modcron server to another server, or to an app, by one paired, encrypted, reliable connection: Bridge In, Bridge Out, Bridge Call and Bridge Status.</description>
 
@@ -22,7 +22,7 @@
     <maven.compiler.release>26</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- The Node API the plugin compiles against; the server provides it and Jackson at run time. -->
-    <modcron.node-api.version>0.17.0-SNAPSHOT</modcron.node-api.version>
+    <modcron.node-api.version>0.17.0</modcron.node-api.version>
     <!-- The bridge protocol: the same jar the app library uses, so both sides speak one protocol. -->
     <modcron.bridge.version>0.2.1</modcron.bridge.version>
     <jackson.version>3.1.8</jackson.version>

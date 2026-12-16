@@ -96,7 +96,7 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
-- **Next:** A call into a Bridge In with nothing connected to its reply connector is refused at once, and the
+- **0.5.0:** A call into a Bridge In with nothing connected to its reply connector is refused at once, and the
   caller is told so in words ("nothing is connected to the reply connector of 'orders'; this call gets no answer"),
   instead of waiting until its time runs out; a send is delivered as before. The four Bridge nodes are in the
   palette's own Bridge group. The jar's manifest says which Modcron Bridge for Java is inside
