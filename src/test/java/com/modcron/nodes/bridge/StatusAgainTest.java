@@ -159,12 +159,12 @@ class StatusAgainTest {
         await(() -> watcher.tries.get() >= 1, WITHIN, "a state was sent to the watcher");
         // refused for a few ticks: said once, not once a second
         int before = watcher.tries.get();
-        await(() -> watcher.tries.get() >= before + 2, WITHIN, "offered again each second");
+        await(() -> watcher.tries.get() >= before + 2, WITHIN, "offered again every second");
         assertThat(watcher.taken).isEmpty();
         assertThat(refusalsSaid(engine)).isEqualTo(1);
         assertThat(engine.warnings.getFirst()).isEqualTo("Bridge Status 'investor-site status'"
             + " did not take the state: the server holds as many message bytes as its memory"
-            + " allows; it is offered again each second until it takes it");
+            + " allows; it is offered again every second until it takes it");
 
         watcher.busy.set(false);
         await(() -> !watcher.taken.isEmpty(), WITHIN, "taken once the server has room");
@@ -172,7 +172,7 @@ class StatusAgainTest {
         // the latest only, once: no state from before, nothing again after
         assertThat(watcher.taken).containsExactly("up");
         assertThat(engine.infos).containsOnlyOnce("Bridge Status 'investor-site status' took the"
-            + " state now");
+            + " state, after it was refused");
         assertThat(refusalsSaid(engine)).isEqualTo(1);
       } finally {
         link.stop();
@@ -222,7 +222,7 @@ class StatusAgainTest {
         assertThat(refusalsSaid(engine)).isEqualTo(after);
         assertThat(engine.warnings).allMatch(w -> w.equals("Bridge Status 'investor-site status'"
             + " did not take the state: the node's type failed"));
-        assertThat(engine.infos).noneMatch(i -> i.contains("took the state now"));
+        assertThat(engine.infos).noneMatch(i -> i.contains("took the state"));
       } finally {
         link.stop();
       }

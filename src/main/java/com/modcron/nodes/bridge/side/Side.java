@@ -496,7 +496,7 @@ public final class Side implements AutoCloseable {
 
   /**
    * Per Bridge Status node, the latest state it did not take now (busy, switched off, just
-   * redeployed), with the node's name: offered again each second until it takes it.
+   * redeployed), with the node's name: offered again every second until it takes it.
    */
   private final Map<String, Owed> owedStates = new HashMap<>();
 
@@ -514,13 +514,14 @@ public final class Side implements AutoCloseable {
         boolean taken = host.emitStatus(watcher, state);
         owedStates.remove(watcher);
         if (taken && before != null) {
-          host.log().info("Bridge Status '" + before.node() + "' took the state now");
+          host.log().info("Bridge Status '" + before.node()
+              + "' took the state, after it was refused");
         }
       } catch (StatusRefused e) {
         owedStates.put(watcher, new Owed(state, e.node()));
         if (before == null) {
           host.log().warn("Bridge Status '" + e.node() + "' did not take the state: "
-              + e.getMessage() + "; it is offered again each second until it takes it");
+              + e.getMessage() + "; it is offered again every second until it takes it");
         }
       }
     }
