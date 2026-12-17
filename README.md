@@ -96,6 +96,12 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **Next:** A fix release. A connection whose handshake ends just as its pairing stops is now closed by Bridge
+  itself too, not only by the server. A renamed server is called by its new name on the other side from its next
+  connection, with no restart. When the other side has never connected, Bridge Out and Bridge Call say "the other
+  side is offline", not "the other side (the other side) is offline". The tests now cover a call and a send into a
+  Bridge In whose next node's inbox is full: both are held and each is taken once there is room. Built on Modcron
+  Bridge for Java 0.2.1 and Node API 0.17.0.
 - **0.5.0:** A call into a Bridge In with nothing connected to its reply connector is refused at once, and the
   caller is told so in words ("nothing is connected to the reply connector of 'orders'; this call gets no answer"),
   instead of waiting until its time runs out; a send is delivered as before. The four Bridge nodes are in the
