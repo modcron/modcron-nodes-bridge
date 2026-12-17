@@ -40,7 +40,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * A call into a Bridge In with nothing on its reply connector is refused at once, in words, rather
  * than held until the caller's time runs out; a send is delivered whatever is wired there. Into a
- * full inbox behind it (the engine refuses the emit whole), a call and a send are held on the
+ * full inbox after it (the engine refuses the emit whole), a call and a send are held on the
  * sending side and each taken once there is room; a stop meanwhile finishes and loses nothing.
  *
  * <p>The member hands what it gets to a real {@link BridgeIn} on its own trigger host, as the

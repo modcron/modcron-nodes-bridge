@@ -138,7 +138,7 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
   }
 
   /**
-   * A new message into the inbox, as if from an upstream node.
+   * A new message into the inbox, as if from a node before it.
    *
    * @param payload its payload
    * @return the message as it waits
