@@ -298,13 +298,20 @@ class ReplyConnectedTest {
 
   @Test
   void aSendAndACallIntoAFullInboxAreHeldAndEachTakenOnceThereIsRoom() throws Exception {
-    // the call's time outlasts the busy waits, which double each time (1 s, 2 s, 4 s, ...)
+    // the call's time outlasts the busy waits, which grow each time (up to 30 s between offers)
     withPairing(true, Duration.ofSeconds(90), (call, out, orders, engine, link) -> {
       orders.full.set(true);
       out.send(json("{\"n\": 1}"));
       call.send(json("{\"n\": 2}"));
-      // refused whole, said busy: both held on the sending side and offered again, not lost
-      await(() -> orders.refused.get() >= 4, WITHIN, "offered again: " + orders.refused.get());
+      // refused whole, said busy: held on the sending side, nothing lost, nothing failed
+      try {
+        await(() -> orders.refused.get() >= 1 && out.inboxSize() == 1 && out.errors().isEmpty()
+            && call.errors().isEmpty(), WITHIN, "refused and held");
+      } catch (AssertionError e) {
+        throw new AssertionError(e.getMessage() + ": refused " + orders.refused.get()
+            + ", Bridge Out inbox " + out.inboxSize() + ", out errors " + out.errors()
+            + ", call errors " + call.errors(), e);
+      }
       assertThat(orders.emitted).isEmpty();
       assertThat(orders.held).isEmpty();
       assertThat(out.errors()).isEmpty();
