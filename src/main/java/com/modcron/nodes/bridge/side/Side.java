@@ -464,8 +464,14 @@ public final class Side implements AutoCloseable {
 
   /** {@return the other side's name, as far as known} */
   public String otherName() {
+    String known = knownOtherName();
+    return known != null ? known : "the other side";
+  }
+
+  /** {@return the other side's name, or null while it never said one (it never connected)} */
+  public String knownOtherName() {
     Status.OtherSide other = status.otherSide();
-    return other != null ? other.name() : "the other side";
+    return other != null ? other.name() : null;
   }
 
   /**

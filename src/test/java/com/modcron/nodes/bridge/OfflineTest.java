@@ -168,4 +168,30 @@ class OfflineTest {
       await(() -> out.inboxSize() == 0, Duration.ofSeconds(5), "acknowledged");
     }
   }
+
+  @Test
+  void theOtherSideNeverConnectedIsCalledTheOtherSideOnce() throws Exception {
+    try (TwoServers s = new TwoServers(dir)) {
+      s.alpha.pairing("to-beta", TwoServers.listening("beta", null));
+      s.alpha.start();
+      s.alpha.redeployPairing("to-beta", TwoServers.listening("beta", s.alpha.address("beta")));
+      String code = s.alpha.side("to-beta").makeCode().text();
+      s.alpha.stop(); // gone before beta ever connects: beta never hears its name
+      s.beta.pairing("to-alpha", TwoServers.connecting(code));
+      StandInNode<?> failing = s.beta.out("error", new BridgeOut.Config("to-alpha", "orders",
+          "error", null));
+      StandInNode<?> short_ = s.beta.call("short", new BridgeCall.Config("to-alpha", "echo",
+          "wait", null, Duration.ofMillis(500)));
+      s.beta.start();
+
+      failing.send(json("{\"n\": 1}"));
+      short_.send(json("{\"n\": 2}"));
+      await(() -> failing.errors().size() == 1 && short_.errors().size() == 1,
+          Duration.ofSeconds(5), "the error and the time-out");
+      assertThat(failing.errors().getFirst().what())
+          .isEqualTo("Bridge pairing 'to-alpha': the other side is offline");
+      assertThat(short_.errors().getFirst().what())
+          .isEqualTo("no answer within 500 ms: not sent (the other side is offline), withdrawn");
+    }
+  }
 }

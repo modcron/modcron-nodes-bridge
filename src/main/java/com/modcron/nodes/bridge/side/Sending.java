@@ -56,6 +56,8 @@ final class Sending implements AutoCloseable {
   private int nextLane;
   private Session session;
   private String otherName = "the other side";
+  /** Whether the other side said its name: it connected at least once. */
+  private boolean otherNameKnown;
   private boolean otherIsServer;
   private Frame.Offers offers;
   private long window;
@@ -211,6 +213,7 @@ final class Sending implements AutoCloseable {
       }
       session = newSession;
       otherName = newSession.otherHello().name();
+      otherNameKnown = true;
       otherIsServer = newSession.otherHello().kind() == Frame.Kind.SERVER;
       offers = null;
       window = newSession.windowBytes();
@@ -438,7 +441,8 @@ final class Sending implements AutoCloseable {
         after = end(item, new Outcome.Failed(takenNoAnswer(item)));
       } else if (!item.inFlight) {
         after = end(item, new Outcome.Failed("no answer within " + limit(item) + ": not sent ("
-            + (session == null ? otherName + " offline" : "waiting its turn") + "), withdrawn"));
+            + (session == null ? (otherNameKnown ? otherName + " offline"
+                : "the other side is offline") : "waiting its turn") + "), withdrawn"));
       } else {
         item.withdrawing = true;
         withdrawOn = session;

@@ -141,8 +141,9 @@ final class Sender {
         }
         case ERROR -> {
           side.failedHere();
-          return result.andError(in, "Bridge pairing '" + side.pairingName() + "': the other side ("
-              + side.otherName() + ") is offline");
+          String other = side.knownOtherName();
+          return result.andError(in, "Bridge pairing '" + side.pairingName() + "': the other side"
+              + (other == null ? "" : " (" + other + ")") + " is offline");
         }
         case WAIT -> {
           // given to the pairing below: it waits there, the message in the inbox
