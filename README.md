@@ -96,12 +96,13 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
-- **Next:** An attachment that arrives is kept once, counted in the server's memory for messages, and handed to the
+- **0.6.0:** An attachment that arrives is kept once, counted in the server's memory for messages, and handed to the
   flow as it was received, not copied again: a large attachment no longer ends a server with little memory. The
   largest message a pairing takes, when left empty, now follows what all the inboxes of the server can hold
   together, instead of 64 MB; a pairing where it is set keeps its value. A message over the limit is refused in words that say the
   limit, why, and the setting to raise. A call that could not be taken (no room, or refused for now) and was then
-  given up by its caller no longer leaves its name answered busy until the next connection.
+  given up by its caller no longer leaves its name answered busy until the next connection. Built on Modcron
+  Bridge for Java 0.2.1 and Node API 0.17.0.
 
 - **0.5.1:** A fix release. A connection whose handshake ends just as its pairing stops is now closed by Bridge
   itself too, not only by the server. A renamed server is called by its new name on the other side from its next
