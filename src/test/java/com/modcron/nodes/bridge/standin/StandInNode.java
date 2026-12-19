@@ -73,6 +73,7 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
   private boolean stopping;
   private long nextSeq;
   private volatile String alarm;
+  private volatile com.modcron.node.NodeMemory memory = com.modcron.node.NodeMemory.UNCOUNTED;
 
   private static final class Entry {
     final StandInMessage message;
@@ -125,6 +126,15 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
   /** {@return the messages that left by the error output} */
   public List<Out> errors() {
     return errors;
+  }
+
+  /**
+   * The node's own working memory, for a test: uncounted unless set.
+   *
+   * @param newMemory the memory
+   */
+  public void memory(com.modcron.node.NodeMemory newMemory) {
+    memory = newMemory;
   }
 
   /** {@return the node's alarm, or null} */
@@ -415,6 +425,11 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
     @Override
     public StandInServer server() {
       return server;
+    }
+
+    @Override
+    public com.modcron.node.NodeMemory memory() {
+      return memory;
     }
 
     @Override
