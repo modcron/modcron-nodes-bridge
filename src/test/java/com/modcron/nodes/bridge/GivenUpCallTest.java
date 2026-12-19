@@ -37,9 +37,8 @@ class GivenUpCallTest {
       StandInNode<?> small = s.beta.call("b-small",
           new BridgeCall.Config("to-alpha", "transcribe", null, null, Duration.ofSeconds(20)));
       // short busy waits, and a window wide enough that the memory is what holds the call back
-      UnaryOperator<Side.Settings> quick = t -> new Side.Settings(t.role(), t.address(),
-          t.pastedCode(), t.maxMessageBytes(), 64L << 20, t.timing(), Duration.ofMillis(50),
-          t.firstBackoff(), t.disk());
+      UnaryOperator<Side.Settings> quick = t -> t.window(64L << 20)
+          .times(t.timing(), Duration.ofMillis(50), t.firstBackoff());
       s.alpha.tune(quick);
       s.beta.tune(quick);
       s.pairAndStart();

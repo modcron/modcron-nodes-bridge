@@ -70,9 +70,12 @@ public final class Side implements AutoCloseable {
    * @param firstBusyWait the first wait after {@code busy}
    * @param firstBackoff connecting: the first wait before connecting again
    * @param disk where a test makes the disk refuse the side's own files; {@link Disk#AS_IS} else
+   * @param maxMessageSet whether the operator set the largest message; unset, it follows what
+   *     all the server's inboxes can hold together, and a refusal says so
    */
   public record Settings(Role role, URI address, String pastedCode, long maxMessageBytes,
-      long windowBytes, Timing timing, Duration firstBusyWait, Duration firstBackoff, Disk disk) {
+      long windowBytes, Timing timing, Duration firstBusyWait, Duration firstBackoff, Disk disk,
+      boolean maxMessageSet) {
     /**
      * {@return settings with the protocol's times}
      *
@@ -80,12 +83,23 @@ public final class Side implements AutoCloseable {
      * @param address the address, as above
      * @param pastedCode a pasted code, or null
      * @param maxMessageBytes the largest message this side takes
+     * @param maxMessageSet whether the operator set it
      * @param windowBytes the window towards this side
      */
     public static Settings of(Role role, URI address, String pastedCode, long maxMessageBytes,
-        long windowBytes) {
+        boolean maxMessageSet, long windowBytes) {
       return new Settings(role, address, pastedCode, maxMessageBytes, windowBytes, Timing.PROTOCOL,
-          Duration.ofSeconds(1), Connector.FIRST_BACKOFF, Disk.AS_IS);
+          Duration.ofSeconds(1), Connector.FIRST_BACKOFF, Disk.AS_IS, maxMessageSet);
+    }
+
+    /**
+     * {@return these settings with another window, for tests}
+     *
+     * @param newWindowBytes the window towards this side
+     */
+    public Settings window(long newWindowBytes) {
+      return new Settings(role, address, pastedCode, maxMessageBytes, newWindowBytes, timing,
+          firstBusyWait, firstBackoff, disk, maxMessageSet);
     }
 
     /**
@@ -97,7 +111,7 @@ public final class Side implements AutoCloseable {
      */
     public Settings times(Timing newTiming, Duration newFirstBusyWait, Duration newFirstBackoff) {
       return new Settings(role, address, pastedCode, maxMessageBytes, windowBytes, newTiming,
-          newFirstBusyWait, newFirstBackoff, disk);
+          newFirstBusyWait, newFirstBackoff, disk, maxMessageSet);
     }
 
     /**
@@ -107,7 +121,7 @@ public final class Side implements AutoCloseable {
      */
     public Settings disk(Disk newDisk) {
       return new Settings(role, address, pastedCode, maxMessageBytes, windowBytes, timing,
-          firstBusyWait, firstBackoff, newDisk);
+          firstBusyWait, firstBackoff, newDisk, maxMessageSet);
     }
   }
 
@@ -191,7 +205,7 @@ public final class Side implements AutoCloseable {
     this.sending = new Sending(clock, scheduler, firstSent, this::recorded,
         out -> host.offerAgain(out.memberId()), settings.firstBusyWait(), host.log()::warn);
     this.intake = new Intake(host, seen, sending, counts, workers,
-        settings.maxMessageBytes(), clock);
+        settings.maxMessageBytes(), settings.maxMessageSet(), clock);
     this.status = new Status(host.pairingName(), Status.State.STARTING, null, clock.instant(),
         null);
     Dialler dialler = host.dialler();
@@ -337,10 +351,20 @@ public final class Side implements AutoCloseable {
       return new Outcome.Failed("too large: " + e.getMessage());
     }
     long size = out.bytes();
-    long most = Math.min(sending.otherMaxMessageBytes(), settings.maxMessageBytes());
-    if (size > most) {
-      return new Outcome.Failed("too large: " + size + " bytes; " + otherName()
-          + " takes at most " + most);
+    long theirs = sending.otherMaxMessageBytes();
+    long ours = settings.maxMessageBytes();
+    if (size > theirs && theirs <= ours) {
+      return new Outcome.Failed("too large: " + Sizes.mb(size) + "; " + otherName()
+          + " takes at most " + Sizes.mb(theirs) + ". To send it, raise the largest message in "
+          + otherName() + "'s pairing.");
+    }
+    if (size > ours) {
+      return new Outcome.Failed("too large: " + Sizes.mb(size) + "; this side takes and sends at"
+          + " most " + Sizes.mb(ours) + (settings.maxMessageSet()
+              ? ", its pairing's largest message. To send it, raise that setting."
+              : ", what all the inboxes of this server can hold together, as its pairing's"
+                  + " largest message is empty. To send it, set the largest message in this"
+                  + " pairing."));
     }
     Frame.Offers offers = isUp() ? lastOffers : null;
     if (offers != null && !offers.takes(out.to())) {

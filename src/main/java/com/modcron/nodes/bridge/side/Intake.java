@@ -41,6 +41,7 @@ final class Intake {
   private final ExecutorService workers;
   private final java.time.Clock clock;
   private final long maxMessageBytes;
+  private final boolean maxMessageSet;
   private final Map<String, Worker> byName = new HashMap<>();
   private final Map<Session, Inflow> inflows = new ConcurrentHashMap<>();
   private final Map<UUID, MemoryLease> leases = new ConcurrentHashMap<>();
@@ -93,6 +94,7 @@ final class Intake {
     final long arrivalNanos;
     final List<Attached> done = new ArrayList<>();
     ByteBuffer current;
+    byte[] currentArray;
 
     Assembly(Frame frame, List<AttachmentInfo> infos, long arrivalNanos) {
       this.frame = frame;
@@ -129,13 +131,14 @@ final class Intake {
   }
 
   Intake(SideHost host, IdBook seen, Sending sending, Counts counts, ExecutorService workers,
-      long maxMessageBytes, java.time.Clock clock) {
+      long maxMessageBytes, boolean maxMessageSet, java.time.Clock clock) {
     this.host = host;
     this.seen = seen;
     this.sending = sending;
     this.counts = counts;
     this.workers = workers;
     this.maxMessageBytes = maxMessageBytes;
+    this.maxMessageSet = maxMessageSet;
     this.clock = clock;
   }
 
@@ -173,7 +176,9 @@ final class Intake {
     }
     AttachmentInfo info = assembly.infos.get(assembly.done.size());
     if (assembly.current == null) {
-      assembly.current = ByteBuffer.allocate(Math.toIntExact(info.size()));
+      // the array is handed to the flow as it is, counted in the lease reserved for it
+      assembly.currentArray = new byte[Math.toIntExact(info.size())];
+      assembly.current = ByteBuffer.wrap(assembly.currentArray);
     }
     ByteBuffer data = chunk.data();
     if (data.remaining() > assembly.current.remaining()) {
@@ -182,7 +187,9 @@ final class Intake {
     assembly.current.put(data);
     if (!assembly.current.hasRemaining()) {
       ByteBuffer whole = assembly.current.flip();
+      byte[] received = assembly.currentArray;
       assembly.current = null;
+      assembly.currentArray = null;
       if (!Attached.sha256(whole.duplicate()).equals(info.sha256())) {
         inflow.assemblies.remove(chunk.messageId());
         release(chunk.messageId());
@@ -190,7 +197,7 @@ final class Intake {
             "the attachment " + info.name() + " does not match its sha256"));
         return;
       }
-      assembly.done.add(new Attached(info.name(), info.contentType(), whole));
+      assembly.done.add(Attached.received(info.name(), info.contentType(), received));
       skipEmpty(assembly);
       if (assembly.done.size() == assembly.infos.size()) {
         inflow.assemblies.remove(chunk.messageId());
@@ -248,8 +255,12 @@ final class Intake {
     }
     if (size > maxMessageBytes) {
       inflow.skipping.add(id);
-      send(session, new Ack(id, Result.TOO_LARGE, "too large: " + size
-          + " bytes; this side takes at most " + maxMessageBytes));
+      send(session, new Ack(id, Result.TOO_LARGE, "too large: " + Sizes.mb(size)
+          + "; this side takes at most " + Sizes.mb(maxMessageBytes) + (maxMessageSet
+              ? ", its pairing's largest message."
+              : ", what all the inboxes of its server can hold together, as its pairing's"
+                  + " largest message is empty. To take it, set the largest message in that"
+                  + " pairing.")));
       return;
     }
     long attachmentBytes = size - FrameCodec.encode(frame).jsonBytes();
@@ -283,7 +294,7 @@ final class Intake {
     while (assembly.done.size() < assembly.infos.size()
         && assembly.infos.get(assembly.done.size()).size() == 0) {
       AttachmentInfo info = assembly.infos.get(assembly.done.size());
-      assembly.done.add(new Attached(info.name(), info.contentType(), ByteBuffer.allocate(0)));
+      assembly.done.add(Attached.received(info.name(), info.contentType(), new byte[0]));
     }
   }
 
@@ -427,7 +438,7 @@ final class Intake {
           other.kind().wire(), other.name(), msg.call(), msg.id(), clock.instant());
     }
     Arrival arrival = new Arrival(msg.id(), msg.to(), payload, tags, msg.priority(),
-        msg.traceId(), msg.history(), work.files());
+        msg.traceId(), msg.history(), work.files(), leases.get(msg.id()));
     // The id is on disk as being handed on BEFORE the engine gets the message. When it cannot be
     // recorded (a full disk), nothing is handed on: busy, in words, and the other side sends it
     // again later.

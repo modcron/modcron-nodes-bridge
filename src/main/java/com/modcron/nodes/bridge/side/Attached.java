@@ -9,12 +9,14 @@ import java.util.HexFormat;
 
 /**
  * An attachment as it crosses a bridge: its name, media type and bytes. The bytes are read-only and
- * not copied.
+ * not copied. One that arrived keeps the array it was received into, so it can be handed to the
+ * flow as it is ({@link #received}).
  */
 public final class Attached {
   private final String name;
   private final String contentType;
   private final ByteBuffer data;
+  private final byte[] whole;
 
   /**
    * Makes one.
@@ -24,9 +26,33 @@ public final class Attached {
    * @param data its bytes; not copied, never changed
    */
   public Attached(String name, String contentType, ByteBuffer data) {
+    this(name, contentType, data, null);
+  }
+
+  private Attached(String name, String contentType, ByteBuffer data, byte[] whole) {
     this.name = name;
     this.contentType = contentType;
     this.data = data.asReadOnlyBuffer();
+    this.whole = whole;
+  }
+
+  /**
+   * {@return an attachment that arrived, received whole into this array}
+   *
+   * @param name its file name
+   * @param contentType its media type
+   * @param bytes the array it was received into: given up, never changed after
+   */
+  static Attached received(String name, String contentType, byte[] bytes) {
+    return new Attached(name, contentType, ByteBuffer.wrap(bytes), bytes);
+  }
+
+  /**
+   * {@return the array it was received into, for handing it on without a copy; null when it was
+   * made from another node's bytes} The array must not be changed.
+   */
+  public byte[] receivedArray() {
+    return whole;
   }
 
   /** {@return its file name} */

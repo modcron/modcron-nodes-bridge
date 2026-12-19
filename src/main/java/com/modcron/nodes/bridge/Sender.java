@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.bridge;
 
+import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
 import com.modcron.node.Outputs;
+import com.modcron.node.Overloaded;
 import com.modcron.node.WaitingMessage;
 import com.modcron.nodes.bridge.side.ArrivalDetails;
 import com.modcron.nodes.bridge.side.Attached;
 import com.modcron.nodes.bridge.side.Outcome;
 import com.modcron.nodes.bridge.side.Outgoing;
 import com.modcron.nodes.bridge.side.Side;
+import com.modcron.nodes.bridge.side.Sizes;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -96,11 +99,11 @@ final class Sender {
       }
       Message taken = host.take(done.localId());
       if (taken != null) {
-        result = add(result, taken, done.outcome());
+        result = add(result, taken, done.outcome(), host);
       }
     }
     if (mine != null) {
-      result = add(result, in, mine);
+      result = add(result, in, mine, host);
     } else {
       result = give(result, in, host, side, id, setup);
     }
@@ -155,7 +158,7 @@ final class Sender {
       if (now instanceof Outcome.Failed) {
         side.failedHere();
       }
-      return add(result, in, now);
+      return add(result, in, now, host);
     }
     return result.andNotYet(in, null);
   }
@@ -181,23 +184,48 @@ final class Sender {
         attachments);
   }
 
-  private static Outputs add(Outputs result, Message message, Outcome outcome) {
+  private static Outputs add(Outputs result, Message message, Outcome outcome,
+      NodeHost<?> host) {
     return switch (outcome) {
       case Outcome.Taken taken -> result;
       case Outcome.Failed failed -> result.andError(message, failed.words());
-      case Outcome.Answered answered -> result.and("out", answer(message, answered));
+      case Outcome.Answered answered -> {
+        try {
+          yield result.and("out", answer(message, answered, host));
+        } catch (Overloaded e) {
+          yield result.andError(message, "answered, but this server has no room in its working"
+              + " memory for the answer's attachments (" + Sizes.mb(bytes(answered)) + ") now: "
+              + e.getMessage());
+        }
+      }
     };
   }
 
-  private static Message answer(Message request, Outcome.Answered answered) {
+  /**
+   * The answer as a message: its attachments are counted in this node's working memory and put on
+   * it as they were received, not copied.
+   */
+  private static Message answer(Message request, Outcome.Answered answered, NodeHost<?> host) {
     Set<String> tags = new LinkedHashSet<>(request.tags());
     tags.addAll(Carrying.tagsIn(answered.tags()));
     Message out = request.withPayload(answered.payload()).withTags(tags);
-    for (Attached a : answered.attachments()) {
-      byte[] bytes = new byte[Math.toIntExact(a.size())];
-      a.data().get(bytes);
-      out = out.withAttachment(a.name(), a.contentType(), bytes);
+    if (answered.attachments().isEmpty()) {
+      return out;
+    }
+    try (MemoryLease lease = host.memory().reserve(bytes(answered))) {
+      for (Attached a : answered.attachments()) {
+        byte[] received = a.receivedArray();
+        if (received == null) {
+          received = new byte[Math.toIntExact(a.size())];
+          a.data().get(received);
+        }
+        out = Attachments.attach(out, lease, a.name(), a.contentType(), received);
+      }
     }
     return out;
+  }
+
+  private static long bytes(Outcome.Answered answered) {
+    return answered.attachments().stream().mapToLong(Attached::size).sum();
   }
 }

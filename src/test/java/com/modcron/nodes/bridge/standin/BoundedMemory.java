@@ -28,6 +28,15 @@ public final class BoundedMemory implements NodeMemory {
     return held.get();
   }
 
+  /**
+   * A message made from a lease's array left the flow: its bytes are no longer counted.
+   *
+   * @param bytes its attachments' bytes
+   */
+  public void leftTheFlow(long bytes) {
+    held.addAndGet(-bytes);
+  }
+
   /** {@return how many reservations were refused} */
   public long refused() {
     return refused.get();
@@ -58,7 +67,9 @@ public final class BoundedMemory implements NodeMemory {
 
       @Override
       public Attachment attachment(String name, String contentType, byte[] data) {
-        return new BytesAttachment(name, contentType, data);
+        // the lease shrinks; the bytes stay counted, now in the message, until it leaves the flow
+        mine -= data.length;
+        return BytesAttachment.givenUp(name, contentType, data);
       }
 
       @Override

@@ -72,8 +72,8 @@ class LoadTest {
       out.deliver(out.message(json("{}")).withAttachment("big.bin", "application/octet-stream",
           new byte[2 << 20]));
       await(() -> out.errors().size() == 1, Duration.ofSeconds(10), "the error");
-      assertThat(out.errors().getFirst().what()).matches("too large: \\d+ bytes; alpha takes at"
-          + " most 1048576");
+      assertThat(out.errors().getFirst().what()).isEqualTo("too large: 2 MB; alpha takes at most"
+          + " 1 MB. To send it, raise the largest message in alpha's pairing.");
       assertThat(s.alpha.arrived()).isEmpty();
     }
   }
@@ -193,13 +193,14 @@ class LoadTest {
     try (TwoServers s = new TwoServers(dir)) {
       BoundedMemory memory = new BoundedMemory(20L << 20);
       s.alpha.memory(memory);
-      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null, null), (m, r) -> {});
+      // the flow keeps each message a moment: its attachment is counted meanwhile
+      s.alpha.in("a-in", new BridgeIn.Config("to-beta", "files", null, null, null),
+          (m, r) -> Thread.sleep(300));
       StandInNode<?> out = s.beta.out("b-out", new BridgeOut.Config("to-alpha", "files", null,
           null));
       // a window wide enough for all three at once, so the memory is what holds them back
-      java.util.function.UnaryOperator<Side.Settings> wide = t -> new Side.Settings(t.role(),
-          t.address(), t.pastedCode(), t.maxMessageBytes(), 64L << 20, t.timing(),
-          Duration.ofMillis(50), t.firstBackoff(), t.disk());
+      java.util.function.UnaryOperator<Side.Settings> wide = t -> t.window(64L << 20)
+          .times(t.timing(), Duration.ofMillis(50), t.firstBackoff());
       s.alpha.tune(wide);
       s.beta.tune(wide);
       s.pairAndStart();

@@ -90,7 +90,8 @@ public final class PairingLink implements ServiceLink<BridgePairing>, PairingIns
   private void run(EngineSideHost.View on, BridgePairing now, Supplier<BridgePairing> current)
       throws NodeError {
     // the side reads the settings again each second: a new code pasted later pairs again
-    Side started = new Side(new EngineSideHost(on, current), now.sideSettings(), clock);
+    Side started = new Side(new EngineSideHost(on, current),
+        now.sideSettings(on.memory().share()), clock);
     synchronized (this) {
       if (stopped) {
         started.close();

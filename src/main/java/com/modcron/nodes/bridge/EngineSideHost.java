@@ -5,6 +5,7 @@ import com.modcron.bridge.protocol.Frame;
 import com.modcron.node.Hop;
 import com.modcron.node.Incoming;
 import com.modcron.node.Logger;
+import com.modcron.node.MemoryLease;
 import com.modcron.node.MemberGone;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
@@ -17,6 +18,7 @@ import com.modcron.node.Member;
 import com.modcron.node.Members;
 import com.modcron.node.NodeMemory;
 import com.modcron.node.OwnSecrets;
+import com.modcron.node.Overloaded;
 import com.modcron.nodes.bridge.side.Answering;
 import com.modcron.nodes.bridge.side.Arrival;
 import com.modcron.nodes.bridge.side.ArrivalDetails;
@@ -274,9 +276,7 @@ final class EngineSideHost implements SideHost {
     try {
       message = view.newMessage(incoming(arrival));
       for (Attached a : arrival.attachments()) {
-        byte[] bytes = new byte[Math.toIntExact(a.size())];
-        a.data().get(bytes);
-        message = message.withAttachment(a.name(), a.contentType(), bytes);
+        message = attach(message, a, arrival.lease());
       }
     } catch (IllegalArgumentException e) {
       throw new NotTaken(Frame.Result.REFUSED, e.getMessage());
@@ -294,6 +294,28 @@ final class EngineSideHost implements SideHost {
       throw new NotTaken(Frame.Result.BUSY, e.getMessage());
     } catch (NodeError e) {
       throw new NotTaken(Frame.Result.REFUSED, e.getMessage());
+    }
+  }
+
+  /**
+   * Puts an attachment that arrived on the message as it was received: the array leaves the lease
+   * it is counted in and the message is counted from then on, never a second copy. Only an
+   * attachment with no lease to come from (none arrives so) is copied, its memory reserved first.
+   */
+  private Message attach(Message message, Attached a, MemoryLease lease) throws NotTaken {
+    byte[] received = a.receivedArray();
+    if (received != null && received.length == 0) {
+      return message.withAttachment(a.name(), a.contentType(), received);
+    }
+    if (received != null && lease != null && lease.bytes() >= received.length) {
+      return Attachments.attach(message, lease, a.name(), a.contentType(), received);
+    }
+    try (MemoryLease own = view.memory().reserve(a.size())) {
+      byte[] bytes = new byte[Math.toIntExact(a.size())];
+      a.data().get(bytes);
+      return Attachments.attach(message, own, a.name(), a.contentType(), bytes);
+    } catch (Overloaded e) {
+      throw new NotTaken(Frame.Result.BUSY, "no room for its attachments now: " + e.getMessage());
     }
   }
 

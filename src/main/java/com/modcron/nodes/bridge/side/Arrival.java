@@ -2,6 +2,7 @@
 package com.modcron.nodes.bridge.side;
 
 import com.modcron.bridge.protocol.Frame;
+import com.modcron.node.MemoryLease;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -18,9 +19,11 @@ import tools.jackson.databind.JsonNode;
  * @param traceId its trace id
  * @param history where it has been, the other side's hop last
  * @param attachments its attachments
+ * @param lease the working memory its attachments are held in, reserved as they arrived: the host
+ *     hands them on from it without a copy ({@link MemoryLease#attachment}); null when it has none
  */
 public record Arrival(UUID id, String to, JsonNode payload, Map<String, String> tags, int priority,
-    String traceId, List<Frame.Hop> history, List<Attached> attachments) {
+    String traceId, List<Frame.Hop> history, List<Attached> attachments, MemoryLease lease) {
   /** Copies the collections. */
   public Arrival {
     tags = Map.copyOf(tags);

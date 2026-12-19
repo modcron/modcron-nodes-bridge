@@ -10,15 +10,31 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
 /** An attachment held in memory, as the stand-in engine keeps it. */
-final class BytesAttachment implements Attachment {
+public final class BytesAttachment implements Attachment {
   private final String name;
   private final String contentType;
   private final byte[] bytes;
 
   BytesAttachment(String name, String contentType, byte[] bytes) {
+    this(name, contentType, bytes, true);
+  }
+
+  private BytesAttachment(String name, String contentType, byte[] bytes, boolean copy) {
     this.name = name;
     this.contentType = contentType;
-    this.bytes = bytes.clone();
+    this.bytes = copy ? bytes.clone() : bytes;
+  }
+
+  /**
+   * {@return an attachment of an array given up, not copied}: as the engine's working memory
+   * makes one ({@code MemoryLease.attachment})
+   *
+   * @param name its name
+   * @param contentType its media type
+   * @param bytes the array, never changed after
+   */
+  public static BytesAttachment givenUp(String name, String contentType, byte[] bytes) {
+    return new BytesAttachment(name, contentType, bytes, false);
   }
 
   @Override

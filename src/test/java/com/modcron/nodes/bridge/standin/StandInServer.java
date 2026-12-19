@@ -649,7 +649,8 @@ public final class StandInServer implements AutoCloseable {
    */
   public void startPairing(String pairing) throws NodeError {
     BridgePairing settings = pairings.get(pairing);
-    Side side = new Side(new Host(pairing), tuning.apply(settings.sideSettings()), clock);
+    Side side = new Side(new Host(pairing),
+        tuning.apply(settings.sideSettings(memory.share())), clock);
     running.put(pairing, new Running(side,
         settings.roleOrDefault() == Side.Role.LISTEN ? new ListeningLink(side) : null));
     side.start();
@@ -1015,12 +1016,26 @@ public final class StandInServer implements AutoCloseable {
         history.add(new Hop(hop.node(), hop.node(), hop.kind().wire(), "", hop.at(), null,
             Set.of(), 5, Map.of(), null, hop.id(), hop.name()));
       }
+      // as the engine's adapter: what arrived leaves the lease it is counted in, not copied
       Map<String, Attachment> attachments = new LinkedHashMap<>();
+      long counted = 0;
       for (Attached a : arrival.attachments()) {
-        byte[] bytes = new byte[Math.toIntExact(a.size())];
-        a.data().get(bytes);
-        attachments.put(a.name(), new BytesAttachment(a.name(), a.contentType(), bytes));
+        byte[] received = a.receivedArray();
+        Attachment made = null;
+        if (received.length > 0 && arrival.lease() != null) {
+          try {
+            made = arrival.lease().attachment(a.name(), a.contentType(), received);
+          } catch (UnsupportedOperationException e) {
+            // uncounted memory makes no attachments: the message takes the bytes itself
+          }
+        }
+        if (made != null) {
+          counted += received.length;
+        }
+        attachments.put(a.name(), made != null ? made
+            : BytesAttachment.givenUp(a.name(), a.contentType(), received));
       }
+      long inTheFlow = counted;
       Set<String> tags = new LinkedHashSet<>();
       arrival.tags().forEach((k, v) -> tags.add(v.isEmpty() ? k : k + "=" + v));
       StandInMessage message = new StandInMessage(newId("m"), null, arrival.traceId(),
@@ -1035,6 +1050,11 @@ public final class StandInServer implements AutoCloseable {
           flow.run(message, reply);
         } catch (Exception e) {
           reply.error("the flow failed: " + e.getMessage());
+        } finally {
+          // the engine counts a message's attachments until it leaves the flow
+          if (inTheFlow > 0 && memory instanceof BoundedMemory bounded) {
+            bounded.leftTheFlow(inTheFlow);
+          }
         }
       });
     }

@@ -22,8 +22,9 @@ public final class PairingEndpoint implements ServiceEndpoint<BridgePairing>, Pa
 
   @Override
   public void start(EndpointHost<BridgePairing> host) throws Exception {
-    Side started = new Side(new EngineSideHost(EngineSideHost.of(host)),
-        host.settings().sideSettings(), Clock.systemUTC());
+    EngineSideHost.View view = EngineSideHost.of(host);
+    Side started = new Side(new EngineSideHost(view),
+        host.settings().sideSettings(view.memory().share()), Clock.systemUTC());
     sockets = new ListeningLink(started);
     side = started;
     started.start();

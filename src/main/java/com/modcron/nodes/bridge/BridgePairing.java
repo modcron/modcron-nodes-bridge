@@ -94,10 +94,12 @@ public record BridgePairing(
             help = "Optional: the other server's UI address; the nodes link to it.")
         String otherSideUi,
     @Field(
-            label = "Largest message (MiB)",
+            label = "Largest message (MB)",
             kind = FieldKind.NUMBER,
-            defaultValue = "64",
-            help = "The largest message this side takes, attachments included.")
+            help =
+                "The largest message this side takes and sends, attachments included. Empty: what"
+                    + " all the inboxes of this server can hold together, so a message too large"
+                    + " for it is refused in words.")
         Integer maxMessageMiB,
     @Field(
             label = "Window (MiB)",
@@ -115,9 +117,26 @@ public record BridgePairing(
     return role == ServiceRole.CONNECT ? Side.Role.CONNECT : Side.Role.LISTEN;
   }
 
-  /** {@return the largest message this side takes, in bytes} */
-  public long maxMessageBytes() {
-    return (maxMessageMiB == null || maxMessageMiB < 1 ? 64L : maxMessageMiB) << 20;
+  /** The largest message where the server counts no memory for messages. */
+  static final long UNCOUNTED_MAX_MESSAGE_BYTES = 64L << 20;
+
+  /** {@return whether the operator set the largest message} */
+  public boolean maxMessageSet() {
+    return maxMessageMiB != null && maxMessageMiB >= 1;
+  }
+
+  /**
+   * {@return the largest message this side takes, in bytes: as set, or else what the server's
+   * inboxes can hold together}
+   *
+   * @param share what all the server's inboxes can hold together ({@code NodeMemory.share()}); 0
+   *     when not counted
+   */
+  public long maxMessageBytes(long share) {
+    if (maxMessageSet()) {
+      return (long) maxMessageMiB << 20;
+    }
+    return share > 0 ? share : UNCOUNTED_MAX_MESSAGE_BYTES;
   }
 
   /** {@return the window towards this side, in bytes} */
@@ -130,9 +149,15 @@ public record BridgePairing(
     return address == null || address.isBlank() ? null : URI.create(address.strip());
   }
 
-  /** {@return how the side runs} */
-  public Side.Settings sideSettings() {
-    return Side.Settings.of(roleOrDefault(), addressOrNull(), pairingCode, maxMessageBytes(),
+  /**
+   * {@return how the side runs}
+   *
+   * @param share what all the server's inboxes can hold together ({@code NodeMemory.share()}); 0
+   *     when not counted
+   */
+  public Side.Settings sideSettings(long share) {
+    return Side.Settings.of(roleOrDefault(), addressOrNull(), pairingCode,
+        maxMessageBytes(share), maxMessageSet(),
         windowBytes());
   }
 

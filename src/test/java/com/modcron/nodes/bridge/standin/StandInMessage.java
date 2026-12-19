@@ -61,6 +61,18 @@ public record StandInMessage(String id, String parentId, String traceId, JsonNod
         history, arrivedAt, arrivalSeq);
   }
 
+  /** One made by the working memory is kept as it is, as the engine does; another is copied. */
+  @Override
+  public Message withAttachment(Attachment attachment) {
+    if (!(attachment instanceof BytesAttachment)) {
+      return withAttachment(attachment.name(), attachment.contentType(), attachment.copyBytes());
+    }
+    Map<String, Attachment> more = new LinkedHashMap<>(attachments);
+    more.put(attachment.name(), attachment);
+    return new StandInMessage(id, parentId, traceId, payload, tags, priority, more, error,
+        history, arrivedAt, arrivalSeq);
+  }
+
   @Override
   public Message withoutAttachment(String name) {
     Map<String, Attachment> fewer = new LinkedHashMap<>(attachments);
