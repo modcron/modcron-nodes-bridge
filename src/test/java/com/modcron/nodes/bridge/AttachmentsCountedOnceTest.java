@@ -234,14 +234,14 @@ class AttachmentsCountedOnceTest {
         .maxMessageBytes(SHARE)).isEqualTo(SHARE);
     assertThat(new BridgePairing(ServiceRole.LISTEN, null, "/a", null, null, null, null, 4)
         .maxMessageBytes(0)).as("nothing counted").isEqualTo(64L << 20);
-    // set to 16 MiB on a server holding 8 MiB: a 10 MiB message is not refused as too large;
+    // set to 16 MB on a server holding 8 MB: a 10 MB message is not refused as too large;
     // it waits for working memory (busy), as it did before
     withPairing(16, (out, engine) -> {
       out.deliver(out.message(json("{\"n\": 1}")).withAttachment("talk.wav", "audio/wav",
           new byte[10 << 20]));
       Thread.sleep(3000);
       assertThat(out.errors()).as("not refused as too large").isEmpty();
-      assertThat(engine.emitted).as("no room for it in 8 MiB").isEmpty();
+      assertThat(engine.emitted).as("no room for it in 8 MB").isEmpty();
       assertThat(engine.memory.held.get()).isZero();
     });
   }

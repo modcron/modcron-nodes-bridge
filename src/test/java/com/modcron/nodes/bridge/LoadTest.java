@@ -68,7 +68,7 @@ class LoadTest {
       // connection before it said none, and is up until it is seen closed)
       await(() -> s.alpha.accepted() > before && TwoServers.up(s.beta, "to-alpha")
           && TwoServers.side(s.beta, "to-alpha").lastOffers() != null, Duration.ofSeconds(20),
-          "up again, alpha taking at most 1 MiB");
+          "up again, alpha taking at most 1 MB");
       out.deliver(out.message(json("{}")).withAttachment("big.bin", "application/octet-stream",
           new byte[2 << 20]));
       await(() -> out.errors().size() == 1, Duration.ofSeconds(10), "the error");
