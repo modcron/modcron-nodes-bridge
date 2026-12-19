@@ -24,6 +24,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -48,9 +49,43 @@ final class Intake {
   private static final class Inflow {
     final Map<UUID, Assembly> assemblies = new HashMap<>();
     final Set<UUID> skipping = ConcurrentHashMap.newKeySet();
-    final Map<String, UUID> heldAt = new ConcurrentHashMap<>();
+    final Map<String, Hold> heldAt = new ConcurrentHashMap<>();
     final Set<UUID> withdrawn = ConcurrentHashMap.newKeySet();
+
+    /**
+     * {@return the message a name is held at, or null}: a call's hold ends when its time runs out,
+     * as the other side then gives it up and never sends it again; a send's lasts until it comes
+     * again (the other side keeps it)
+     *
+     * @param name the name
+     */
+    UUID heldAt(String name) {
+      Hold hold = heldAt.get(name);
+      if (hold == null) {
+        return null;
+      }
+      if (hold.ends() && hold.untilNanos() - System.nanoTime() <= 0) {
+        heldAt.remove(name, hold);
+        return null;
+      }
+      return hold.id();
+    }
+
+    /** Holds a name at a message: nothing later to that name is handed on before it. */
+    void hold(Frame.Msg msg, long arrivalNanos) {
+      long timeoutMs = msg.timeoutMs() == null ? 0 : msg.timeoutMs();
+      heldAt.put(msg.to(), new Hold(msg.id(), msg.call() && timeoutMs > 0,
+          arrivalNanos + TimeUnit.MILLISECONDS.toNanos(timeoutMs)));
+    }
+
+    /** Ends a name's hold at this message, if it is held there (it was withdrawn). */
+    boolean release(UUID id) {
+      return heldAt.values().removeIf(h -> h.id().equals(id));
+    }
   }
+
+  /** A name held at a message, for a call until its time runs out. */
+  private record Hold(UUID id, boolean ends, long untilNanos) {}
 
   private static final class Assembly {
     final Frame frame;
@@ -225,7 +260,9 @@ final class Intake {
         inflow.skipping.add(id);
         if (frame instanceof Frame.Msg msg) {
           synchronized (this) {
-            inflow.heldAt.putIfAbsent(msg.to(), id);
+            if (inflow.heldAt(msg.to()) == null) {
+              inflow.hold(msg, arrival);
+            }
           }
         }
         send(session, new Ack(id, Result.BUSY, "no room for its attachments now: "
@@ -272,12 +309,12 @@ final class Intake {
       // The name's hold is read and the message queued under the lock a worker holds the name
       // and drops what is queued after a refused message under: a later message is queued before
       // the refusal (and dropped, busy) or sees the hold (busy), never handed on ahead of it.
-      UUID heldAt = inflow.heldAt.get(msg.to());
+      UUID heldAt = inflow.heldAt(msg.to());
       if (heldAt != null && !heldAt.equals(msg.id())) {
         refusal = new Ack(msg.id(), Result.BUSY, "held: an earlier message to '" + msg.to()
             + "' waits");
       } else if (!takes) {
-        inflow.heldAt.put(msg.to(), msg.id());
+        inflow.hold(msg, arrival);
         refusal = new Ack(msg.id(), Result.UNKNOWN_NAME, "nothing here takes '" + msg.to() + "'");
       } else {
         inflow.heldAt.remove(msg.to());
@@ -311,6 +348,13 @@ final class Intake {
           send(session, new Ack(id, Result.EXPIRED, "withdrawn by the caller"));
           return;
         }
+      }
+    }
+    synchronized (this) {
+      // held for want of room or after a refusal, and given up: the name is free again
+      if (inflow.release(id)) {
+        send(session, new Ack(id, Result.EXPIRED, "withdrawn by the caller"));
+        return;
       }
     }
     // not complete yet, or being handed on right now: its acknowledgement follows
@@ -355,11 +399,13 @@ final class Intake {
     }
     Optional<Taker> taker = taker(msg.to());
     if (taker.isEmpty()) {
-      hold(session, msg, Result.UNKNOWN_NAME, "nothing here takes '" + msg.to() + "'");
+      hold(session, msg, work.arrivalNanos(), Result.UNKNOWN_NAME,
+          "nothing here takes '" + msg.to() + "'");
       return;
     }
     if (!taker.get().enabled()) {
-      hold(session, msg, Result.BUSY, "'" + msg.to() + "' is switched off here for now");
+      hold(session, msg, work.arrivalNanos(), Result.BUSY,
+          "'" + msg.to() + "' is switched off here for now");
       return;
     }
     Map<String, String> tags = msg.tags();
@@ -390,7 +436,8 @@ final class Intake {
       seen.forget(msg.id());
       warnOnce("This side cannot record the messages it takes (" + cannot + "): it takes none"
           + " until it can; the other side keeps them and sends them again.");
-      hold(session, msg, Result.BUSY, "the other side cannot record what it takes now: " + cannot);
+      hold(session, msg, work.arrivalNanos(), Result.BUSY,
+          "the other side cannot record what it takes now: " + cannot);
       return;
     }
     try {
@@ -398,7 +445,7 @@ final class Intake {
     } catch (NotTaken e) {
       if (e.result() == Result.BUSY) {
         notTaken(msg.id());
-        hold(session, msg, Result.BUSY, e.getMessage());
+        hold(session, msg, work.arrivalNanos(), Result.BUSY, e.getMessage());
       } else {
         keep(msg.id(), "refused " + e.getMessage());
         send(session, new Ack(msg.id(), Result.REFUSED, e.getMessage()));
@@ -448,13 +495,14 @@ final class Intake {
   }
 
   /** Answers busy (or unknown-name) and holds the name until this message comes again. */
-  private void hold(Session session, Frame.Msg msg, Result result, String words) {
+  private void hold(Session session, Frame.Msg msg, long arrivalNanos, Result result,
+      String words) {
     Inflow inflow = inflows.get(session);
     List<UUID> later = new ArrayList<>();
     synchronized (this) {
       // held and dropped under one lock with complete's queueing: nothing later slips past
       if (inflow != null) {
-        inflow.heldAt.put(msg.to(), msg.id());
+        inflow.hold(msg, arrivalNanos);
       }
       Worker worker = byName.get(msg.to());
       if (worker != null) {
