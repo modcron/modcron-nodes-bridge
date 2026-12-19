@@ -76,7 +76,7 @@ here.
 **On a stand-in engine** (`mvn verify`, 37 tests, `src/test/.../standin`): two servers bridged over real WebSockets
 through a proxy cutting at random, each restarted mid-run, 25,000 messages (100,000 with `-Dbridge.messages`): none
 lost, none twice, in order per name; half-open cuts; a full disk on either side (receiving: nothing taken, busy in words, then every message once; sending: goes on, says so); a stop while handing a message on (handed on again, marked, never lost); damaged and cut-off frames and a slow writer (each ending the link in words or holding it back, none lost, none twice); offline under Wait, Drop and Error; the sending server restarted with messages waiting and its pairing starting after its nodes; calls both ways; a 16 MiB
-attachment; a message too large refused in words; a slow receiver and a switched-off Bridge In; a call into a Bridge In with nothing on its reply connector, refused at once; a newer protocol
+attachment; an attachment handed to the flow from the memory it is counted in, not copied; a message too large refused in words; a slow receiver and a switched-off Bridge In; a call into a Bridge In with nothing on its reply connector, refused at once; a newer protocol
 refused in words; a server bridged to an app on the bridge library.
 
 **On two real servers** (`scripts/two-server-proof.py <server jar> <plugin jar> <work folder>`, only the Server API):
@@ -95,6 +95,13 @@ listener other than the standard one; long runs and cuts.
   sender's id, refused as a repeat by the engine itself), instead of the `bridge-maybe-twice` tag.
 
 ## Changes
+
+- **Next:** An attachment that arrives is kept once, counted in the server's memory for messages, and handed to the
+  flow as it was received, not copied again: a large attachment no longer ends a server with little memory. The
+  largest message a pairing takes, when left empty, now follows what all the inboxes of the server can hold
+  together, instead of 64 MB; a pairing where it is set keeps its value. A message over the limit is refused in words that say the
+  limit, why, and the setting to raise. A call that could not be taken (no room, or refused for now) and was then
+  given up by its caller no longer leaves its name answered busy until the next connection.
 
 - **0.5.1:** A fix release. A connection whose handshake ends just as its pairing stops is now closed by Bridge
   itself too, not only by the server. A renamed server is called by its new name on the other side from its next
