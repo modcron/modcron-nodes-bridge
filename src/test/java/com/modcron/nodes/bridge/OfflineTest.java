@@ -5,6 +5,7 @@ import static com.modcron.nodes.bridge.TwoServers.await;
 import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.modcron.nodes.bridge.side.Side;
 import com.modcron.nodes.bridge.standin.FailingOnceAttachment;
 import com.modcron.nodes.bridge.standin.StandInMessage;
 import com.modcron.nodes.bridge.standin.StandInNode;
@@ -45,8 +46,12 @@ class OfflineTest {
       await(() -> waiting.inboxSize() == 10 && dropping.inboxSize() == 0
           && failing.errors().size() == 3, Duration.ofSeconds(5), "each choice applied");
       assertThat(failing.errors()).allMatch(e -> e.what().equals("Bridge pairing 'to-alpha': the other side (alpha) is offline"));
-      assertThat(TwoServers.side(s.beta, "to-alpha").counts()).containsEntry("dropped", 5L)
-          .containsEntry("waiting", 10L).containsEntry("failed", 3L);
+      // the node hands its inbox to the pairing one by one on its own thread: counted a little later
+      Side side = TwoServers.side(s.beta, "to-alpha");
+      await(() -> Long.valueOf(5).equals(side.counts().get("dropped"))
+          && Long.valueOf(10).equals(side.counts().get("waiting"))
+          && Long.valueOf(3).equals(side.counts().get("failed")), Duration.ofSeconds(5),
+          "counted: dropped 5, waiting 10, failed 3");
       await(() -> String.valueOf(s.beta.nodeLine("wait")).matches("alpha offline for .*, 10 waiting.*"),
           Duration.ofSeconds(5), "the node's line");
 
