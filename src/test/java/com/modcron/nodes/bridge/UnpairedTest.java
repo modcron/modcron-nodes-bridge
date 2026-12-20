@@ -95,7 +95,8 @@ class UnpairedTest {
     assertThat(side.status().state()).isEqualTo(Status.State.UNPAIRED);
     assertThat(side.status().reason()).isEqualTo(words);
     assertThat(side.statusText()).isEqualTo(words);
-    assertThat(server.statusText("app")).isEqualTo(words);
+    // the status line is written after the state is set and sent to Bridge Status nodes
+    await(() -> words.equals(server.statusText("app")), Duration.ofSeconds(5), "the status line");
     assertThat(server.secretNames("app")).doesNotContain("other-key");
     assertNoMoreConnects();
 
@@ -118,8 +119,9 @@ class UnpairedTest {
         "the app unpaired too");
 
     app.bridge().pairWith(side.makeCode().text());
-    await(() -> side.isUp() && app.bridge().status().isUp(), Duration.ofSeconds(20),
+    // isUp() holds once connected; the state turns UP right after
+    await(() -> side.isUp() && side.status().state() == Status.State.UP
+        && app.bridge().status().isUp(), Duration.ofSeconds(20),
         "paired again with the new code");
-    assertThat(side.status().state()).isEqualTo(Status.State.UP);
   }
 }
