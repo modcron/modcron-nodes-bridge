@@ -266,6 +266,22 @@ public final class StandInServer implements AutoCloseable {
   /** While set, connections queue what they send (see {@link #queueSendsAsTheEngineDoes}). */
   private volatile Duration queueDelay;
 
+  /** Set by {@link #endInNextSend}: taken by the next send of a connection of this server. */
+  private final java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CountDownLatch>
+      endInSend = new java.util.concurrent.atomic.AtomicReference<>();
+
+  /**
+   * The next frame a WebSocket connection of this server sends waits until {@code go} opens, then
+   * the connection ends on that same thread, the frame unsent: as an engine's connection whose
+   * send finds the other side cannot keep up ends it while the sender still holds its session's
+   * send lock.
+   *
+   * @param go opened by the test when the send may go on (and end the connection)
+   */
+  public void endInNextSend(java.util.concurrent.CountDownLatch go) {
+    endInSend.set(go);
+  }
+
   /** {@return this server's clock, which a test can move forward} */
   public MovableClock clock() {
     return clock;
@@ -787,7 +803,7 @@ public final class StandInServer implements AutoCloseable {
       }
       server.accepted.incrementAndGet();
       session.setMaxBinaryMessageBufferSize(70_000);
-      Connection connection = new Connection(session, path, server.queueDelay);
+      Connection connection = new Connection(session, path, server.queueDelay, server.endInSend);
       connection.taker = taking;
       session.getUserProperties().put("connection", connection);
       taking.taken().add(connection);
@@ -843,11 +859,16 @@ public final class StandInServer implements AutoCloseable {
     volatile WebSocketHandler handler;
     /** The pairing that took it. */
     volatile Running taker;
+    private final java.util.concurrent.atomic.AtomicReference<
+        java.util.concurrent.CountDownLatch> endInSend;
 
-    Connection(Session session, String path, Duration queueDelay) {
+    Connection(Session session, String path, Duration queueDelay,
+        java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CountDownLatch>
+            endInSend) {
       this.session = session;
       this.path = path;
       this.queueDelay = queueDelay;
+      this.endInSend = endInSend;
       if (queueDelay != null) {
         Thread.ofVirtual().name("stand-in-sender").start(this::sendQueued);
       }
@@ -900,6 +921,19 @@ public final class StandInServer implements AutoCloseable {
 
     @Override
     public boolean send(byte[] data) {
+      java.util.concurrent.CountDownLatch go = endInSend.getAndSet(null);
+      if (go != null) {
+        try {
+          go.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        WebSocketHandler h = handler;
+        if (h != null) {
+          h.closed(this, 1013, "the remote did not read what was sent to it");
+        }
+        return false;
+      }
       if (queueDelay != null) {
         return session.isOpen() && queued.offer(data.clone());
       }

@@ -514,20 +514,22 @@ final class Intake {
       send(session, new Ack(id, Result.TAKEN, null));
       return;
     }
+    // sent outside this intake's lock: a send may end the connection, and its close takes the
+    // lock (a lock held over a send waits on the close, and the close on the lock)
+    boolean dropped = false;
     synchronized (this) {
       for (Worker worker : byName.values()) {
         if (dropQueued(worker, w -> w.session() == session && w.msg().id().equals(id))) {
-          send(session, new Ack(id, Result.EXPIRED, "withdrawn by the caller"));
-          return;
+          dropped = true;
+          break;
         }
       }
-    }
-    synchronized (this) {
       // held for want of room or after a refusal, and given up: the name is free again
-      if (inflow.release(id)) {
-        send(session, new Ack(id, Result.EXPIRED, "withdrawn by the caller"));
-        return;
-      }
+      dropped = dropped || inflow.release(id);
+    }
+    if (dropped) {
+      send(session, new Ack(id, Result.EXPIRED, "withdrawn by the caller"));
+      return;
     }
     // not complete yet, or being handed on right now: its acknowledgement follows
     inflow.withdrawn.add(id);
