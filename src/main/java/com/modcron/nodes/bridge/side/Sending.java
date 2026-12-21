@@ -71,6 +71,8 @@ final class Sending implements AutoCloseable {
     final TreeMap<Long, Item> waiting = new TreeMap<>();
     final TreeMap<Long, Item> inFlight = new TreeMap<>();
     long holdUntilNanos;
+    /** The message whose busy answer set the hold: once it is taken, the hold ends. */
+    long heldFor = -1;
     Duration busyWait;
     boolean unknownName;
 
@@ -324,6 +326,10 @@ final class Sending implements AutoCloseable {
       switch (ack.result()) {
         case TAKEN, REPEAT -> {
           lane.busyWait = firstBusyWait;
+          if (lane.heldFor == item.seq) {
+            lane.holdUntilNanos = 0; // the message the lane waited for is in: the rest may go
+            lane.heldFor = -1;
+          }
           after = taken(item);
         }
         case BUSY, UNKNOWN_NAME -> {
@@ -416,13 +422,24 @@ final class Sending implements AutoCloseable {
     }
     if (unknownName) {
       lane.unknownName = true;
+    } else if (follows(lane, item)) {
+      // busy because an earlier message of the lane waits (the other side holds the name at
+      // it): that one's answer sets the lane's wait, one wait for the lane, not one for each
+      return;
     } else {
       Duration hold = lane.busyWait;
+      lane.heldFor = item.seq;
       lane.holdUntilNanos = System.nanoTime() + hold.toNanos();
       Duration doubled = hold.multipliedBy(2);
       lane.busyWait = doubled.compareTo(MOST_BUSY_WAIT) > 0 ? MOST_BUSY_WAIT : doubled;
       var _ = scheduler.schedule(this::wake, hold.toNanos(), TimeUnit.NANOSECONDS);
     }
+  }
+
+  /** Whether an earlier message of the lane is on its way or waits again: the lane's head. */
+  private static boolean follows(Lane lane, Item item) {
+    return !lane.inFlight.headMap(item.seq, false).isEmpty()
+        || !lane.waiting.headMap(item.seq, false).isEmpty();
   }
 
   private synchronized void wake() {
