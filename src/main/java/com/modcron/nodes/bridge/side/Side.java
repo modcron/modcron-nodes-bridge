@@ -170,6 +170,8 @@ public final class Side implements AutoCloseable {
   private volatile Session current;
   private volatile Status status;
   private volatile Frame.Offers lastOffers;
+  /** The connection {@link #lastOffers} came on: until the current one says, they are unknown. */
+  private volatile Session offersCameOn;
   private volatile Frame.Offers ownOffers;
   /** The members' generation seen at the last tick, and the one the offers were last sent for. */
   private long seenGeneration;
@@ -366,7 +368,10 @@ public final class Side implements AutoCloseable {
                   + " largest message is empty. To send it, set the largest message in this"
                   + " pairing."));
     }
-    Frame.Offers offers = isUp() ? lastOffers : null;
+    // only what the other side said on this connection: a name it took on since the last one is
+    // not refused in the moment before it says so again
+    Session now = current;
+    Frame.Offers offers = isUp() && now != null && offersCameOn == now ? lastOffers : null;
     if (offers != null && !offers.takes(out.to())) {
       return new Outcome.Failed(sending.nothingTakes(out.to()));
     }
@@ -920,6 +925,7 @@ public final class Side implements AutoCloseable {
       switch (frame) {
         case Frame.Offers offers -> {
           lastOffers = offers;
+          offersCameOn = session;
           writeOffers(offers);
           sending.offers(offers);
         }
