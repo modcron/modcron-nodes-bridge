@@ -369,6 +369,12 @@ final class Intake {
     }
   }
 
+  /** {@return the working memory a message's JSON was counted to need before it was read, or 0} */
+  private long counted(UUID id) {
+    MemoryLease json = readLeases.get(id);
+    return json == null ? 0 : json.bytes();
+  }
+
   /** Gives back the working memory held for a message's JSON and attachments, if any. */
   private void release(UUID id) {
     MemoryLease lease = leases.remove(id);
@@ -593,7 +599,7 @@ final class Intake {
           other.kind().wire(), other.name(), msg.call(), msg.id(), clock.instant());
     }
     Arrival arrival = new Arrival(msg.id(), msg.to(), payload, tags, msg.priority(),
-        msg.traceId(), msg.history(), work.files(), leases.get(msg.id()));
+        msg.traceId(), msg.history(), work.files(), leases.get(msg.id()), counted(msg.id()));
     // The id is on disk as being handed on BEFORE the engine gets the message. When it cannot be
     // recorded (a full disk), nothing is handed on: busy, in words, and the other side sends it
     // again later.

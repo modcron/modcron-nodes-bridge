@@ -21,9 +21,12 @@ import tools.jackson.databind.JsonNode;
  * @param attachments its attachments
  * @param lease the working memory its attachments are held in, reserved as they arrived: the host
  *     hands them on from it without a copy ({@link MemoryLease#attachment}); null when it has none
+ * @param counted the working memory its JSON was counted to need before it was read, in bytes; 0
+ *     when it was read uncounted (one transport message or less)
  */
 public record Arrival(UUID id, String to, JsonNode payload, Map<String, String> tags, int priority,
-    String traceId, List<Frame.Hop> history, List<Attached> attachments, MemoryLease lease) {
+    String traceId, List<Frame.Hop> history, List<Attached> attachments, MemoryLease lease,
+    long counted) {
   /** Copies the collections. */
   public Arrival {
     tags = Map.copyOf(tags);

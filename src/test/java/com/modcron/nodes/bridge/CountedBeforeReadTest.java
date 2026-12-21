@@ -48,8 +48,10 @@ import tools.jackson.databind.JsonNode;
  */
 class CountedBeforeReadTest {
   private static final Duration WITHIN = Duration.ofSeconds(20);
-  /** Beta's working memory: what one node may ever be given. */
+  /** Beta's working memory: what all its inboxes can hold together. */
   private static final long SHARE = 64L << 20;
+  /** The most one node may ever be given on beta: past the share only when it is given alone. */
+  private static final long EVER = 4 * SHARE;
 
   @TempDir Path dir;
   private volatile Overloaded refusal;
@@ -59,7 +61,7 @@ class CountedBeforeReadTest {
   private final List<Long> heldAtEmit = new CopyOnWriteArrayList<>();
   private final List<Long> asked = new CopyOnWriteArrayList<>();
 
-  /** Beta's working memory: never more than {@link #SHARE}; refused for now while told to. */
+  /** Beta's working memory: never more than {@link #EVER}; refused for now while told to. */
   private final class Memory implements NodeMemory {
     @Override
     public long share() {
@@ -69,7 +71,7 @@ class CountedBeforeReadTest {
     @Override
     public MemoryLease reserve(long bytes) throws Overloaded {
       asked.add(bytes);
-      if (bytes > SHARE) {
+      if (bytes > EVER) {
         throw new Overloaded("files in asked for " + bytes + " bytes of working memory: more than"
             + " this server can ever give one node (heap 512 MB)");
       }
@@ -234,16 +236,16 @@ class CountedBeforeReadTest {
     }
   }
 
-  /** 4 MB of small records needs more than this server can ever give: given up in words. */
+  /** 8 MB of small records needs more than this server can ever give: given up in words. */
   @Test
   void neverRoomToReadItIsGivenUpAtTheOtherSideInWords() throws Exception {
     withPairing(null, (out, engine) -> {
-      out.deliver(out.message(smallRecords(4 << 20, 1)));
+      out.deliver(out.message(smallRecords(8 << 20, 1)));
       await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
       assertThat(out.errors().getFirst().what()).startsWith(Never.TOO_LARGE + "its JSON would"
           + " need about ").contains("of working memory to read; this server has 64 MB.");
       assertThat(asked).as("counted before it was read").hasSize(1);
-      assertThat(asked.getFirst()).as("the estimate and the bytes").isGreaterThan(SHARE);
+      assertThat(asked.getFirst()).as("the estimate and the bytes").isGreaterThan(EVER);
       assertThat(engine.emitted).isEmpty();
       assertThat(heldNow.get()).isZero();
       Thread.sleep(1000);
@@ -285,6 +287,27 @@ class CountedBeforeReadTest {
       refusal = null;
       await(() -> engine.emitted.size() == 1, WITHIN, "taken later");
       await(() -> heldNow.get() == 0, WITHIN, "given back once in the flow");
+    });
+  }
+
+  /**
+   * Read, as it was given alone past the share, then refused by the flow, which says only "not
+   * now": counted larger than all the inboxes can hold together, no inbox can ever take it, so it
+   * is too large, in words, and given up at the other side.
+   */
+  @Test
+  void countedLargerThanAllTheInboxesAndRefusedByTheFlowIsTooLarge() throws Exception {
+    refusal = new Overloaded("files in: the inbox of write is closed for want of memory; try"
+        + " again later");
+    withPairing(null, (out, engine) -> {
+      out.deliver(out.message(smallRecords(2 << 20, 1)));
+      await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
+      assertThat(asked.getFirst()).as("counted past the share").isBetween(SHARE, EVER);
+      assertThat(out.errors().getFirst().what()).startsWith(Never.TOO_LARGE + "it needs about ")
+          .endsWith("of working memory, more than all the inboxes of this server can hold"
+              + " together (64 MB)");
+      assertThat(heldAtEmit).hasSize(1);
+      await(() -> heldNow.get() == 0, WITHIN, "given back");
     });
   }
 

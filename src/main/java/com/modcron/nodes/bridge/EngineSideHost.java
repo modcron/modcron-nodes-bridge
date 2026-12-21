@@ -24,6 +24,7 @@ import com.modcron.nodes.bridge.side.Arrival;
 import com.modcron.nodes.bridge.side.ArrivalDetails;
 import com.modcron.nodes.bridge.side.Never;
 import com.modcron.nodes.bridge.side.NotTaken;
+import com.modcron.nodes.bridge.side.Sizes;
 import com.modcron.nodes.bridge.side.SideHost;
 import com.modcron.nodes.bridge.side.Status;
 import com.modcron.nodes.bridge.side.StatusRefused;
@@ -294,6 +295,14 @@ final class EngineSideHost implements SideHost {
       if (e instanceof Overloaded o && Never.said(o)) {
         // more than the server can ever take: the other side gives it up, never sends it again
         throw new NotTaken(Frame.Result.TOO_LARGE, Never.TOO_LARGE + o.fact());
+      }
+      long share = view.memory().share();
+      if (e instanceof Overloaded && share > 0 && arrival.counted() > share) {
+        // counted larger than all the inboxes can hold together: no inbox can ever take it,
+        // though the engine says only "not now"
+        throw new NotTaken(Frame.Result.TOO_LARGE, Never.TOO_LARGE + "it needs about "
+            + Sizes.mb(arrival.counted()) + " of working memory, more than all the inboxes of"
+            + " this server can hold together (" + Sizes.mb(share) + ")");
       }
       // switched off, backed up (Overloaded) or the server stopping: try again later
       throw new NotTaken(Frame.Result.BUSY, e.getMessage());
