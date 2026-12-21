@@ -71,6 +71,8 @@ class CountedBeforeReadTest {
 
   @TempDir Path dir;
   private volatile Overloaded refusal;
+  /** The share beta's working memory says it has: 0 where it does not say (not counted). */
+  private volatile long share = SHARE;
   /** How many asks for working memory beta refuses for now ("not now") before it gives. */
   private final AtomicInteger notNow = new AtomicInteger();
   private final AtomicLong heldNow = new AtomicLong();
@@ -81,7 +83,7 @@ class CountedBeforeReadTest {
   private final class Memory implements NodeMemory {
     @Override
     public long share() {
-      return SHARE;
+      return share;
     }
 
     @Override
@@ -400,10 +402,7 @@ class CountedBeforeReadTest {
    * of a transport message each, through its session's own encryption.
    */
   private void sendJson(byte[] json) throws Exception {
-    await(() -> TwoServers.side(alphaNow, "to-beta").isUp(), WITHIN, "alpha up");
-    Field current = com.modcron.nodes.bridge.side.Side.class.getDeclaredField("current");
-    current.setAccessible(true);
-    Session session = (Session) current.get(TwoServers.side(alphaNow, "to-beta"));
+    Session session = alphaSession();
     Method encrypted = Session.class.getDeclaredMethod("sendEncrypted", byte[].class);
     encrypted.setAccessible(true);
     // the session's send lock held across the parts: nothing else it sends comes between them
@@ -423,6 +422,92 @@ class CountedBeforeReadTest {
     } finally {
       lock.unlock();
     }
+  }
+
+  /**
+   * A server that does not say its share (0) cannot tell what all the inboxes may hold: a message
+   * the flow refuses for now is busy there, kept and taken later, however large it was counted.
+   */
+  @Test
+  void withNoShareToGoByNotNowStaysBusy() throws Exception {
+    share = 0;
+    refusal = new Overloaded("files in: the inbox of write is closed for want of memory; try"
+        + " again later");
+    withPairing(null, (out, engine) -> {
+      out.deliver(out.message(smallRecords(2 << 20, 1)));
+      await(() -> heldAtEmit.size() >= 2, WITHIN, "refused for now and sent again");
+      assertThat(asked.getFirst()).as("counted past what a share would be").isGreaterThan(SHARE);
+      refusal = null;
+      await(() -> engine.emitted.size() == 1, WITHIN, "taken later: " + out.errors());
+      assertThat(out.errors()).isEmpty();
+      await(() -> heldNow.get() == 0, WITHIN, "given back once in the flow");
+    });
+  }
+
+  /**
+   * A frame larger than the largest message this side takes is refused as too large from its
+   * size, before anything is counted or reserved for it.
+   */
+  @Test
+  void largerThanTheLargestMessageIsRefusedBeforeItIsCounted() throws Exception {
+    withPairing(1, (out, engine) -> {
+      sendJson(utf8(frameJson(smallRecords(2 << 20, 1).toString())));
+      // frames are read in turn: once the next one is in, the one before was dealt with
+      out.deliver(out.message(json("{\"n\": 2}")));
+      await(() -> engine.emitted.size() == 1, WITHIN, "the next one taken: " + out.errors());
+      assertThat(engine.emitted.getFirst().payload().path("n").asInt()).isEqualTo(2);
+      assertThat(asked).as("nothing counted or reserved for it").isEmpty();
+    });
+  }
+
+  /**
+   * A frame counted and given room, which then does not read as a frame, ends the session: the
+   * room reserved for it is given back with it.
+   */
+  @Test
+  void roomForAFrameThatDoesNotReadIsGivenBackWhenTheSessionEnds() throws Exception {
+    withPairing(null, (out, engine) -> {
+      String records = smallRecords(1 << 20, 1).toString();
+      sendJson(utf8("{\"t\":\"no-such-kind\",\"id\":\"" + UUID.randomUUID()
+          + "\",\"payload\":" + records + "}"));
+      await(() -> asked.size() == 1, WITHIN, "counted");
+      assertThat(asked.getFirst()).as("given room to read it").isLessThan(EVER);
+      await(() -> heldNow.get() == 0, WITHIN, "given back when the session ended");
+      out.deliver(out.message(json("{\"n\": 2}")));
+      await(() -> engine.emitted.size() == 1, WITHIN, "taken on the next session");
+    });
+  }
+
+  /** Alpha's session with beta now, once it is up. */
+  private Session alphaSession() throws Exception {
+    await(() -> TwoServers.side(alphaNow, "to-beta").isUp(), WITHIN, "alpha up");
+    Field current = com.modcron.nodes.bridge.side.Side.class.getDeclaredField("current");
+    current.setAccessible(true);
+    return (Session) current.get(TwoServers.side(alphaNow, "to-beta"));
+  }
+
+  /**
+   * A message with an attachment refused before it was read: the attachment's chunks that follow
+   * it are dropped as they come, on the same session, which stays open; sent again, it is taken
+   * whole.
+   */
+  @Test
+  void theChunksOfAMessageRefusedUnreadAreDroppedOnTheSameSession() throws Exception {
+    withPairing(null, (out, engine) -> {
+      Session before = alphaSession();
+      notNow.set(1);
+      byte[] file = new byte[300_000];
+      file[7] = 9;
+      out.deliver(out.message(smallRecords(1 << 20, 1)).withAttachment("f.bin",
+          "application/octet-stream", file));
+      await(() -> engine.emitted.size() == 1, WITHIN, "taken: " + out.errors());
+      assertThat(asked.size()).as("refused for now once, then given").isGreaterThanOrEqualTo(2);
+      assertThat(engine.emitted.getFirst().attachments().get("f.bin").checksum())
+          .isEqualTo(LoadTest.sha256(file));
+      assertThat(alphaSession()).as("the session the chunks were dropped on stayed open")
+          .isSameAs(before);
+      assertThat(out.errors()).isEmpty();
+    });
   }
 
   /** One transport message of JSON or less is read without being counted. */

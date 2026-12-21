@@ -118,6 +118,27 @@ class JsonTreeTest {
     assertThat(taken).contains("white space", "UTF-8 mark", "UTF-16BE", "UTF-16LE");
   }
 
+  /**
+   * The count finds the encoding by itself, as the frame reader does (a byte order mark, or the
+   * zeros of the first characters), and leaves a mark out: in every encoding it reads the part to
+   * its end and gives the very figure of the plain part, not the larger one of a part it cannot
+   * read.
+   */
+  @Test
+  void aPartInAnotherEncodingOrWithAMarkGivesTheFigureOfThePlainPart() throws IOException {
+    byte[] plain = msgOfSmallRecords(20_000);
+    long figure = JsonTree.ofFrame(plain);
+    assertThat(figure).as("read to its end, not the floor")
+        .isLessThan(JsonTree.UNREAD_PER_BYTE * plain.length);
+    String text = new String(plain, StandardCharsets.UTF_8);
+    Map<String, byte[]> all = variants(plain);
+    all.put("UTF-16LE mark", ("\uFEFF" + text).getBytes(StandardCharsets.UTF_16LE));
+    all.put("UTF-32BE mark", ("\uFEFF" + text).getBytes(Charset.forName("UTF-32BE")));
+    for (Map.Entry<String, byte[]> v : all.entrySet()) {
+      assertThat(JsonTree.ofFrame(v.getValue())).as(v.getKey()).isEqualTo(figure);
+    }
+  }
+
   /** Nested deeper than the count goes, but within what the frame reader reads: counted large. */
   @Test
   void aPartNestedDeeperThanTheCountIsNotCountedSmall() {
