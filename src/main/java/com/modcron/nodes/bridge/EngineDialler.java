@@ -21,16 +21,28 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class EngineDialler implements Dialler {
   private final WebSocketSource sockets;
+  private final Duration farCloseWait;
 
   EngineDialler(WebSocketSource sockets) {
+    this(sockets, FarClose.WAIT);
+  }
+
+  /**
+   * A dialler whose closes wait for the other side's close this long, in the background.
+   *
+   * @param sockets the engine's WebSockets
+   * @param farCloseWait the longest a close waits for the other side's
+   */
+  EngineDialler(WebSocketSource sockets, Duration farCloseWait) {
     this.sockets = sockets;
+    this.farCloseWait = farCloseWait;
   }
 
   @Override
   public CompletableFuture<Link> dial(URI address, Duration openTimeout, Inbound inbound) {
     CompletableFuture<Link> opening = new CompletableFuture<>();
     AtomicBoolean ended = new AtomicBoolean();
-    FarClose farClose = new FarClose();
+    FarClose farClose = new FarClose(farCloseWait);
     Registration registration = sockets.connect(address, Map.of(), new WebSocketHandler() {
       @Override
       public void opened(WebSocketConnection connection) {
@@ -46,8 +58,14 @@ final class EngineDialler implements Dialler {
 
           @Override
           public void close(String reason) {
-            // what was sent last (a bye) is still queued: the other side closes once it has it
+            // what was sent last (a bye) is still queued: the socket is closed once the other
+            // side has closed it (it has read the bye) or after the wait, in the background.
+            // The connection is over for the session now: the connector dials again at once, not
+            // after a wait for a close that a dead link never sends
             farClose.close(connection, reason);
+            if (ended.compareAndSet(false, true)) {
+              inbound.ended(reason);
+            }
           }
         };
         if (!opening.complete(link)) {
@@ -57,6 +75,9 @@ final class EngineDialler implements Dialler {
 
       @Override
       public void binary(WebSocketConnection connection, byte[] data) {
+        if (ended.get()) {
+          return; // over for the session: what still arrives on it reaches nothing
+        }
         if (data.length > MAX_MESSAGE_BYTES) {
           connection.close(1000, "a message larger than " + MAX_MESSAGE_BYTES + " bytes");
           return;
