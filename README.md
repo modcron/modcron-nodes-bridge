@@ -96,6 +96,17 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **0.7.0:** Bridge In counts a message's JSON before it reads it: what its value would need is reserved in the
+  server's working memory first, because a list of small records takes many times its text. When the server can
+  never give that much, the other side is told the message is too large (it will never fit), in words, and gives it
+  up instead of sending it again. When there is no room now, it is told so and sends the message again later. A
+  message the flow can never take is told too large as well. Just after a connection opens, a send no longer fails
+  for a name the other side took on while offline. Messages to one name that are refused for no room now wait
+  together, with a wait that doubles between tries, instead of each message waiting on its own. A stop or a redeploy
+  no longer hangs when a call is withdrawn while its connection is closing. A connecting pairing whose connection
+  has gone silent connects again at once, instead of waiting up to 2 seconds for a close that never comes. Built on
+  Modcron Bridge for Java 0.3.1 and Node API 0.17.0.
+
 - **0.6.0:** An attachment that arrives is kept once, counted in the server's memory for messages, and handed to the
   flow as it was received, not copied again: a large attachment no longer ends a server with little memory. The
   largest message a pairing takes, when left empty, now follows what all the inboxes of the server can hold
