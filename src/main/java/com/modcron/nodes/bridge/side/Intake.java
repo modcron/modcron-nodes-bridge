@@ -10,6 +10,7 @@ import com.modcron.bridge.protocol.FrameCodec;
 import com.modcron.bridge.protocol.ProtocolViolation;
 import com.modcron.bridge.protocol.session.Session;
 import com.modcron.bridge.protocol.session.SessionClosed;
+import com.modcron.bridge.protocol.session.SessionListener;
 import com.modcron.node.MemoryLease;
 import com.modcron.node.Overloaded;
 import java.nio.ByteBuffer;
@@ -25,6 +26,9 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -45,6 +49,17 @@ final class Intake {
   private final Map<String, Worker> byName = new HashMap<>();
   private final Map<Session, Inflow> inflows = new ConcurrentHashMap<>();
   private final Map<UUID, MemoryLease> leases = new ConcurrentHashMap<>();
+  /** The working memory reserved for the JSON frame being read on a session, until it is read. */
+  private final Map<Session, MemoryLease> reading = new ConcurrentHashMap<>();
+  /** The working memory of a message's JSON, read, until it is in the flow or refused. */
+  private final Map<UUID, MemoryLease> readLeases = new ConcurrentHashMap<>();
+
+  /**
+   * JSON frames this size or smaller are read without being counted first: one transport
+   * message, as every frame but a large message or answer is (what it builds is counted once it is
+   * in the flow).
+   */
+  static final int READ_UNCOUNTED_BYTES = FrameCodec.MAX_PART_BYTES;
 
   /** What arrives on one session: attachments being received, names held, calls withdrawn. */
   private static final class Inflow {
@@ -74,9 +89,13 @@ final class Intake {
 
     /** Holds a name at a message: nothing later to that name is handed on before it. */
     void hold(Frame.Msg msg, long arrivalNanos) {
-      long timeoutMs = msg.timeoutMs() == null ? 0 : msg.timeoutMs();
-      heldAt.put(msg.to(), new Hold(msg.id(), msg.call() && timeoutMs > 0,
-          arrivalNanos + TimeUnit.MILLISECONDS.toNanos(timeoutMs)));
+      hold(msg.id(), msg.to(), msg.call(), msg.timeoutMs(), arrivalNanos);
+    }
+
+    void hold(UUID id, String to, boolean call, Long timeoutMs, long arrivalNanos) {
+      long ms = timeoutMs == null ? 0 : timeoutMs;
+      heldAt.put(to, new Hold(id, call && ms > 0,
+          arrivalNanos + TimeUnit.MILLISECONDS.toNanos(ms)));
     }
 
     /** Ends a name's hold at this message, if it is held there (it was withdrawn). */
@@ -159,6 +178,129 @@ final class Intake {
   }
 
   /**
+   * A JSON frame arrived and is about to be read: what its value needs is counted first, from its
+   * bytes, and reserved in the server's working memory. Never room for it: refused as too large,
+   * so the other side gives it up; no room now: busy, and the other side sends it again later.
+   *
+   * @param session the session it came on
+   * @param json its bytes, exactly those it is read from (not kept)
+   * @return null to read it, or why not
+   */
+  SessionListener.Refusal beforeRead(Session session, byte[] json) {
+    if (json.length <= READ_UNCOUNTED_BYTES) {
+      return null;
+    }
+    if (json.length > maxMessageBytes) {
+      return new SessionListener.Refusal(Result.TOO_LARGE, tooLarge(json.length));
+    }
+    long needs = JsonTree.ofFrame(json) + json.length;
+    try {
+      MemoryLease lease = host.memory().reserve(needs);
+      MemoryLease before = reading.put(session, lease);
+      if (before != null) {
+        before.close();
+      }
+      return null;
+    } catch (Overloaded e) {
+      if (Never.said(e)) {
+        return new SessionListener.Refusal(Result.TOO_LARGE, Never.TOO_LARGE + "its JSON would"
+            + " need about " + Sizes.mb(needs) + " of working memory to read; this server has "
+            + Sizes.mb(host.memory().share()) + ". Send less JSON in one message, or put large"
+            + " data in an attachment.");
+      }
+      holdUnread(session, json);
+      return new SessionListener.Refusal(Result.BUSY, "no room now to read its JSON (about "
+          + Sizes.mb(needs) + " of working memory): kept and sent again later");
+    }
+  }
+
+  /**
+   * A message refused busy before it was read holds its name, as one refused for room for its
+   * attachments does: nothing later to that name is handed on before it comes again. Its name is
+   * read from its bytes by a scan that builds nothing.
+   */
+  private void holdUnread(Session session, byte[] json) {
+    String type = null;
+    String to = null;
+    UUID id = null;
+    boolean call = false;
+    Long timeoutMs = null;
+    try (JsonParser parser = FrameCodec.mapper().createParser(json)) {
+      if (parser.nextToken() != JsonToken.START_OBJECT) {
+        return;
+      }
+      for (String name = parser.nextName(); name != null; name = parser.nextName()) {
+        JsonToken value = parser.nextToken();
+        switch (name) {
+          case "t" -> type = value == JsonToken.VALUE_STRING ? parser.getString() : null;
+          case "to" -> to = value == JsonToken.VALUE_STRING ? parser.getString() : null;
+          case "id" -> id = value == JsonToken.VALUE_STRING ? uuid(parser.getString()) : null;
+          case "call" -> call = value == JsonToken.VALUE_TRUE;
+          case "timeoutMs" -> timeoutMs = value == JsonToken.VALUE_NUMBER_INT
+              ? parser.getLongValue() : null;
+          default -> parser.skipChildren();
+        }
+      }
+    } catch (JacksonException notRead) {
+      return; // the session ends on it as a frame that does not read
+    }
+    if (!"msg".equals(type) || to == null || id == null) {
+      return;
+    }
+    Inflow inflow = inflows.computeIfAbsent(session, s -> new Inflow());
+    synchronized (this) {
+      if (inflow.heldAt(to) == null) {
+        inflow.hold(id, to, call, timeoutMs, System.nanoTime());
+      }
+    }
+  }
+
+  private static UUID uuid(String text) {
+    try {
+      return UUID.fromString(text);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+  }
+
+  /**
+   * A message or answer was refused before it was read: as one too large, its attachment chunks
+   * are dropped as they come, and the other side is told in words.
+   *
+   * @param session the session it came on
+   * @param id its id
+   * @param refusal why
+   */
+  void refused(Session session, UUID id, SessionListener.Refusal refusal) {
+    Inflow inflow = inflows.computeIfAbsent(session, s -> new Inflow());
+    inflow.skipping.add(id);
+    send(session, new Ack(id, refusal.result(), refusal.words()));
+  }
+
+  /**
+   * A JSON frame was read: the working memory reserved before it was read goes with its message
+   * or answer until that is in the flow or refused; any other frame's is given back.
+   *
+   * @param session the session it came on
+   * @param frame the frame
+   */
+  void read(Session session, Frame frame) {
+    MemoryLease lease = reading.remove(session);
+    if (lease == null) {
+      return;
+    }
+    UUID id = switch (frame) {
+      case Frame.Msg msg -> msg.id();
+      case Frame.Answer answer -> answer.id();
+      default -> null;
+    };
+    MemoryLease before = id == null ? lease : readLeases.put(id, lease);
+    if (before != null) {
+      before.close();
+    }
+  }
+
+  /**
    * An attachment chunk arrived.
    *
    * @param session the session it came on
@@ -216,6 +358,10 @@ final class Intake {
     if (inflow != null) {
       inflow.assemblies.keySet().forEach(this::release);
     }
+    MemoryLease unread = reading.remove(session);
+    if (unread != null) {
+      unread.close();
+    }
     synchronized (this) {
       for (Worker worker : byName.values()) {
         dropQueued(worker, w -> w.session() == session);
@@ -223,11 +369,15 @@ final class Intake {
     }
   }
 
-  /** Gives back the working memory held for a message's attachments, if any. */
+  /** Gives back the working memory held for a message's JSON and attachments, if any. */
   private void release(UUID id) {
     MemoryLease lease = leases.remove(id);
     if (lease != null) {
       lease.close();
+    }
+    MemoryLease json = readLeases.remove(id);
+    if (json != null) {
+      json.close();
     }
   }
 
@@ -255,12 +405,8 @@ final class Intake {
     }
     if (size > maxMessageBytes) {
       inflow.skipping.add(id);
-      send(session, new Ack(id, Result.TOO_LARGE, "too large: " + Sizes.mb(size)
-          + "; this side takes at most " + Sizes.mb(maxMessageBytes) + (maxMessageSet
-              ? ", its pairing's largest message."
-              : ", what all the inboxes of its server can hold together, as its pairing's"
-                  + " largest message is empty. To take it, set the largest message in that"
-                  + " pairing.")));
+      release(id);
+      send(session, new Ack(id, Result.TOO_LARGE, tooLarge(size)));
       return;
     }
     long attachmentBytes = size - FrameCodec.encode(frame).jsonBytes();
@@ -276,6 +422,7 @@ final class Intake {
             }
           }
         }
+        release(id);
         send(session, new Ack(id, Result.BUSY, "no room for its attachments now: "
             + e.getMessage()));
         return;
@@ -288,6 +435,14 @@ final class Intake {
     } else {
       inflow.assemblies.put(id, assembly);
     }
+  }
+
+  private String tooLarge(long size) {
+    return "too large: " + Sizes.mb(size) + "; this side takes at most " + Sizes.mb(maxMessageBytes)
+        + (maxMessageSet
+            ? ", its pairing's largest message."
+            : ", what all the inboxes of its server can hold together, as its pairing's largest"
+                + " message is empty. To take it, set the largest message in that pairing.");
   }
 
   private static void skipEmpty(Assembly assembly) {

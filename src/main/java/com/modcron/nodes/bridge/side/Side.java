@@ -921,7 +921,18 @@ public final class Side implements AutoCloseable {
     }
 
     @Override
+    public Refusal beforeRead(Session session, byte[] json) {
+      return intake.beforeRead(session, json);
+    }
+
+    @Override
+    public void refused(Session session, UUID id, Refusal refusal) {
+      intake.refused(session, id, refusal);
+    }
+
+    @Override
     public void frame(Session session, Frame frame) {
+      intake.read(session, frame);
       switch (frame) {
         case Frame.Offers offers -> {
           lastOffers = offers;
