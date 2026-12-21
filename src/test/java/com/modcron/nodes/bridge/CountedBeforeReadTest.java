@@ -242,8 +242,10 @@ class CountedBeforeReadTest {
     withPairing(null, (out, engine) -> {
       out.deliver(out.message(smallRecords(8 << 20, 1)));
       await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
-      assertThat(out.errors().getFirst().what()).startsWith(Never.TOO_LARGE + "its JSON would"
-          + " need about ").contains("of working memory to read; this server has 64 MB.");
+      assertThat(out.errors().getFirst().what()).startsWith(Never.TOO_LARGE + "Its JSON would"
+          + " need about ").endsWith(" of working memory to read, more than this server can ever"
+          + " give. Send less JSON in one message, or put large data in an attachment")
+          .doesNotContain("512").doesNotContain("64 MB");
       assertThat(asked).as("counted before it was read").hasSize(1);
       assertThat(asked.getFirst()).as("the estimate and the bytes").isGreaterThan(EVER);
       assertThat(engine.emitted).isEmpty();
@@ -303,9 +305,8 @@ class CountedBeforeReadTest {
       out.deliver(out.message(smallRecords(2 << 20, 1)));
       await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
       assertThat(asked.getFirst()).as("counted past the share").isBetween(SHARE, EVER);
-      assertThat(out.errors().getFirst().what()).startsWith(Never.TOO_LARGE + "it needs about ")
-          .endsWith("of working memory, more than all the inboxes of this server can hold"
-              + " together (64 MB)");
+      assertThat(out.errors().getFirst().what()).startsWith(Never.TOO_LARGE + "It needs about ")
+          .endsWith(" of working memory, more than all the inboxes may hold");
       assertThat(heldAtEmit).hasSize(1);
       await(() -> heldNow.get() == 0, WITHIN, "given back");
     });

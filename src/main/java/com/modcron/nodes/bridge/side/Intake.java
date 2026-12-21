@@ -203,14 +203,14 @@ final class Intake {
       return null;
     } catch (Overloaded e) {
       if (Never.said(e)) {
-        return new SessionListener.Refusal(Result.TOO_LARGE, Never.TOO_LARGE + "its JSON would"
-            + " need about " + Sizes.mb(needs) + " of working memory to read; this server has "
-            + Sizes.mb(host.memory().share()) + ". Send less JSON in one message, or put large"
-            + " data in an attachment.");
+        return new SessionListener.Refusal(Result.TOO_LARGE, Never.TOO_LARGE + "Its JSON would"
+            + " need about " + Sizes.mb(needs) + " of working memory to read, more than this"
+            + " server can ever give. Send less JSON in one message, or put large data in an"
+            + " attachment");
       }
       holdUnread(session, json);
-      return new SessionListener.Refusal(Result.BUSY, "no room now to read its JSON (about "
-          + Sizes.mb(needs) + " of working memory): kept and sent again later");
+      return new SessionListener.Refusal(Result.BUSY, "No room now to read its JSON (about "
+          + Sizes.mb(needs) + " of working memory): it is kept and sent again later");
     }
   }
 

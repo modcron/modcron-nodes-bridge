@@ -175,7 +175,8 @@ class RefusedForEverTest {
     withPairing(null, (out, engine) -> {
       out.deliver(out.message(json("{\"n\": 1}")));
       await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
-      assertThat(out.errors().getFirst().what()).isEqualTo(Never.TOO_LARGE + NEVER_WORDS);
+      assertThat(out.errors().getFirst().what()).isEqualTo(Never.TOO_LARGE + "files in asked for"
+          + " 800 MB of working memory: more than this server can ever give one node");
       assertThat(engine.emitted).isEmpty();
       Thread.sleep(1000);
       assertThat(tries.get()).as("never sent again").isEqualTo(1);
