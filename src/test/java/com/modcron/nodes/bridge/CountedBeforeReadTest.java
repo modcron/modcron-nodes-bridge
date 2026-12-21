@@ -20,6 +20,7 @@ import com.modcron.node.Overloaded;
 import com.modcron.node.OwnSecrets;
 import com.modcron.node.ServiceRole;
 import com.modcron.nodes.bridge.side.Never;
+import com.modcron.nodes.bridge.standin.BytesAttachment;
 import com.modcron.nodes.bridge.standin.StandInMessage;
 import com.modcron.nodes.bridge.standin.StandInNode;
 import com.modcron.nodes.bridge.standin.StandInServer;
@@ -94,8 +95,10 @@ class CountedBeforeReadTest {
         }
 
         @Override
-        public Attachment attachment(String name, String contentType, byte[] data) {
-          throw new UnsupportedOperationException();
+        public synchronized Attachment attachment(String name, String contentType, byte[] data) {
+          mine -= data.length;
+          heldNow.addAndGet(-data.length);
+          return BytesAttachment.givenUp(name, contentType, data);
         }
 
         @Override
@@ -256,7 +259,8 @@ class CountedBeforeReadTest {
   }
 
   /**
-   * No room now: busy, sent again and taken once there is room; a smaller message to the same
+   * No room now: busy, sent again with its attachment and taken whole once there is room; a
+   * smaller message to the same
    * name sent after it waits for it, and what was reserved is held while the message goes into
    * the flow and given back after.
    */
@@ -264,11 +268,17 @@ class CountedBeforeReadTest {
   void noRoomNowIsBusyAndNothingLaterOvertakesIt() throws Exception {
     withPairing(null, (out, engine) -> {
       notNow.set(2);
-      out.deliver(out.message(smallRecords(1 << 20, 1)));
+      byte[] file = new byte[300_000];
+      file[123] = 7;
+      out.deliver(out.message(smallRecords(1 << 20, 1)).withAttachment("f.bin",
+          "application/octet-stream", file));
       out.deliver(out.message(json("{\"n\": 2}")));
       await(() -> engine.emitted.size() == 2, WITHIN, "both taken: " + out.errors());
       assertThat(engine.emitted).extracting(m -> m.payload().path("n").asInt())
           .containsExactly(1, 2);
+      // refused unread twice, its chunks dropped each time; taken whole when it came again
+      assertThat(engine.emitted.getFirst().attachments().get("f.bin").checksum())
+          .isEqualTo(LoadTest.sha256(file));
       assertThat(asked.size()).as("refused for now twice, then given").isGreaterThanOrEqualTo(3);
       assertThat(heldAtEmit.getFirst()).as("held while it went into the flow")
           .isGreaterThan(1L << 20);
@@ -306,7 +316,7 @@ class CountedBeforeReadTest {
       await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
       assertThat(asked.getFirst()).as("counted past the share").isBetween(SHARE, EVER);
       assertThat(out.errors().getFirst().what()).startsWith(Never.TOO_LARGE + "It needs about ")
-          .endsWith(" of working memory, more than all the inboxes may hold");
+          .endsWith(" of working memory, more than all the inboxes may hold in memory");
       assertThat(heldAtEmit).hasSize(1);
       await(() -> heldNow.get() == 0, WITHIN, "given back");
     });

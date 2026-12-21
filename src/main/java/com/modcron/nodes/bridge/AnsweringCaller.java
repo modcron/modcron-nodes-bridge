@@ -7,13 +7,26 @@ import com.modcron.nodes.bridge.side.Answering;
 import com.modcron.nodes.bridge.side.Attached;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** The caller a Bridge In holds for a call from the other side: its answer goes back across. */
 final class AnsweringCaller implements HeldCaller {
-  private final Answering answering;
+  /** What the other side is told when this server ends the call before it is answered. */
+  static final String GONE = "The call ended on the other server before it was answered: it may"
+      + " have been carried out, so check before sending it again";
 
-  AnsweringCaller(Answering answering) {
+  private final Answering answering;
+  private final Consumer<String> log;
+
+  /**
+   * A caller for one call.
+   *
+   * @param answering where its answer goes
+   * @param log this server's log, for the engine's words when it ends the call unanswered
+   */
+  AnsweringCaller(Answering answering, Consumer<String> log) {
     this.answering = answering;
+    this.log = log;
   }
 
   @Override
@@ -38,7 +51,9 @@ final class AnsweringCaller implements HeldCaller {
 
   @Override
   public Answered gone(String why) {
-    answering.error(why);
+    // the other side is told this plugin's own words, never the engine's; those go to the log
+    log.accept(why);
+    answering.error(GONE);
     return new Answered(0, -1);
   }
 }

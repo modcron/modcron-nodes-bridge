@@ -28,13 +28,4 @@ class NeverTest {
     assertThat(Never.said(new SayingNever(NOT_NOW_WORDS, true))).isTrue();
     assertThat(Never.said(new SayingNever(NEVER_WORDS, false))).isFalse();
   }
-
-  /** The other side is told the server's fact, without its heap and with no closing full stop. */
-  @Test
-  void theOtherSideIsNotToldTheHeap() {
-    assertThat(Never.tooLarge(new Overloaded(NEVER_WORDS, "Bridge In asked for 800 MB of working"
-        + " memory: more than this server can ever give one node (heap 512 MB).", "Lower it.")))
-        .isEqualTo("Too large for this server: it will never be taken. Bridge In asked for 800 MB"
-            + " of working memory: more than this server can ever give one node");
-  }
 }

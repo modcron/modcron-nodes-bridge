@@ -25,4 +25,14 @@ public final class NotTaken extends Exception {
   public Result result() {
     return result;
   }
+
+  /**
+   * {@return what the other side is told when there is no room now for a message's attachments}
+   *
+   * @param bytes the attachments' size
+   */
+  public static String noRoomForAttachments(long bytes) {
+    return "No room now for its attachments (" + Sizes.mb(bytes) + "): it is kept and sent again"
+        + " later";
+  }
 }

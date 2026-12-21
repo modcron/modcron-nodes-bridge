@@ -22,23 +22,6 @@ public final class Never {
   /** The start of what the other side is told of a message this server can never take. */
   public static final String TOO_LARGE = "Too large for this server: it will never be taken. ";
 
-  private static final java.util.regex.Pattern HEAP = java.util.regex.Pattern.compile(
-      "\\s*\\(heap [^)]*\\)");
-
-  /**
-   * {@return what the other side is told of a refusal the server says is for ever: the server's
-   * fact, without the size of its heap (not the other side's to know) or a closing full stop}
-   *
-   * @param e the refusal
-   */
-  public static String tooLarge(Overloaded e) {
-    String fact = HEAP.matcher(e.fact()).replaceAll("").strip();
-    if (fact.endsWith(".")) {
-      fact = fact.substring(0, fact.length() - 1);
-    }
-    return TOO_LARGE + fact;
-  }
-
   private static final ClassValue<MethodHandle> NEVER = new ClassValue<>() {
     @Override
     protected MethodHandle computeValue(Class<?> type) {

@@ -220,6 +220,29 @@ final class Intake {
    * read from its bytes by a scan that builds nothing.
    */
   private void holdUnread(Session session, byte[] json) {
+    Unread m = unread(json);
+    if (m == null || !"msg".equals(m.type()) || m.to() == null || m.id() == null) {
+      return;
+    }
+    Inflow inflow = inflows.computeIfAbsent(session, s -> new Inflow());
+    synchronized (this) {
+      if (inflow.heldAt(m.to()) == null) {
+        inflow.hold(m.id(), m.to(), m.call(), m.timeoutMs(), System.nanoTime());
+      }
+    }
+  }
+
+  /** What a scan of a frame not read finds: its kind, id, name, and whether it is a call. */
+  record Unread(String type, UUID id, String to, boolean call, Long timeoutMs) {}
+
+  /**
+   * {@return what a frame's top-level keys say, read by a scan that builds nothing, or null if it
+   * is not a JSON object}: where a key comes twice, what the parse takes, the first {@code "t"}
+   * (the kind decides what the frame is read as) and the last of the others
+   *
+   * @param json the frame's JSON
+   */
+  static Unread unread(byte[] json) {
     String type = null;
     String to = null;
     UUID id = null;
@@ -227,32 +250,31 @@ final class Intake {
     Long timeoutMs = null;
     try (JsonParser parser = FrameCodec.mapper().createParser(json)) {
       if (parser.nextToken() != JsonToken.START_OBJECT) {
-        return;
+        return null;
       }
       for (String name = parser.nextName(); name != null; name = parser.nextName()) {
         JsonToken value = parser.nextToken();
         switch (name) {
-          case "t" -> type = value == JsonToken.VALUE_STRING ? parser.getString() : null;
+          case "t" -> {
+            if (type == null && value == JsonToken.VALUE_STRING) {
+              type = parser.getString();
+            }
+          }
           case "to" -> to = value == JsonToken.VALUE_STRING ? parser.getString() : null;
           case "id" -> id = value == JsonToken.VALUE_STRING ? uuid(parser.getString()) : null;
           case "call" -> call = value == JsonToken.VALUE_TRUE;
           case "timeoutMs" -> timeoutMs = value == JsonToken.VALUE_NUMBER_INT
               ? parser.getLongValue() : null;
-          default -> parser.skipChildren();
+          default -> {
+            // read past below
+          }
         }
+        parser.skipChildren(); // a list or object in a key's place: past it, nothing built
       }
     } catch (JacksonException notRead) {
-      return; // the session ends on it as a frame that does not read
+      return null; // the session ends on it as a frame that does not read
     }
-    if (!"msg".equals(type) || to == null || id == null) {
-      return;
-    }
-    Inflow inflow = inflows.computeIfAbsent(session, s -> new Inflow());
-    synchronized (this) {
-      if (inflow.heldAt(to) == null) {
-        inflow.hold(id, to, call, timeoutMs, System.nanoTime());
-      }
-    }
+    return new Unread(type, id, to, call, timeoutMs);
   }
 
   private static UUID uuid(String text) {
@@ -429,8 +451,9 @@ final class Intake {
           }
         }
         release(id);
-        send(session, new Ack(id, Result.BUSY, "no room for its attachments now: "
-            + e.getMessage()));
+        host.log().info("No room now for the attachments of message " + id + ": "
+            + e.getMessage());
+        send(session, new Ack(id, Result.BUSY, NotTaken.noRoomForAttachments(attachmentBytes)));
         return;
       }
     }

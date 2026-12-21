@@ -17,7 +17,6 @@ import com.modcron.node.NodeMemory;
 import com.modcron.node.Overloaded;
 import com.modcron.node.OwnSecrets;
 import com.modcron.node.ServiceRole;
-import com.modcron.nodes.bridge.side.Never;
 import com.modcron.nodes.bridge.standin.SayingNever;
 import com.modcron.nodes.bridge.standin.StandInMessage;
 import com.modcron.nodes.bridge.standin.StandInNode;
@@ -175,8 +174,8 @@ class RefusedForEverTest {
     withPairing(null, (out, engine) -> {
       out.deliver(out.message(json("{\"n\": 1}")));
       await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
-      assertThat(out.errors().getFirst().what()).isEqualTo(Never.TOO_LARGE + "files in asked for"
-          + " 800 MB of working memory: more than this server can ever give one node");
+      assertThat(out.errors().getFirst().what()).isEqualTo("Too large for the flow of"
+          + " 'files': it will never be taken");
       assertThat(engine.emitted).isEmpty();
       Thread.sleep(1000);
       assertThat(tries.get()).as("never sent again").isEqualTo(1);
@@ -190,7 +189,8 @@ class RefusedForEverTest {
     withPairing(null, (out, engine) -> {
       out.deliver(out.message(json("{\"n\": 1}")));
       await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
-      assertThat(out.errors().getFirst().what()).isEqualTo(Never.TOO_LARGE + NOT_NOW_WORDS);
+      assertThat(out.errors().getFirst().what()).isEqualTo("Too large for the flow of"
+          + " 'files': it will never be taken");
       assertThat(engine.emitted).isEmpty();
     });
   }

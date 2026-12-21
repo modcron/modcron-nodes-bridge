@@ -270,31 +270,41 @@ final class EngineSideHost implements SideHost {
   @Override
   public void hand(Taker taker, Arrival arrival, Duration deadline, Answering answering)
       throws NotTaken {
+    // The other side is told this plugin's own words, never the engine's: those name the
+    // server's sizes. The engine's words go to the server's log.
+    String name = "'" + taker.name() + "'";
     Member member = view.members().all().stream()
         .filter(m -> m.nodeId().equals(taker.memberId())).findFirst()
-        .orElseThrow(() -> new NotTaken(Frame.Result.BUSY, "'" + taker.name()
-            + "' is being deployed again: try again shortly"));
+        .orElseThrow(() -> new NotTaken(Frame.Result.BUSY, name
+            + " is being deployed again: it is kept and sent again later"));
     Message message;
     try {
       message = view.newMessage(incoming(arrival));
       for (Attached a : arrival.attachments()) {
-        message = attach(message, a, arrival.lease());
+        message = attach(message, a, arrival);
       }
     } catch (IllegalArgumentException e) {
-      throw new NotTaken(Frame.Result.REFUSED, e.getMessage());
+      logNotTaken(arrival, name, e);
+      throw new NotTaken(Frame.Result.REFUSED, "Refused: this server cannot read it as a"
+          + " message");
     }
     try {
       if (answering == null) {
         member.emit(message);
       } else {
-        member.call(message, deadline, new AnsweringCaller(answering));
+        member.call(message, deadline, new AnsweringCaller(answering,
+            why -> view.log().info("Bridge In " + name + " did not answer a call from the"
+                + " other side: " + why)));
       }
     } catch (MemberGone e) {
-      throw new NotTaken(Frame.Result.BUSY, e.getMessage());
+      throw new NotTaken(Frame.Result.BUSY, name
+          + " is being deployed again: it is kept and sent again later");
     } catch (TriggerDisabled e) {
+      logNotTaken(arrival, name, e);
       if (e instanceof Overloaded o && Never.said(o)) {
         // more than the server can ever take: the other side gives it up, never sends it again
-        throw new NotTaken(Frame.Result.TOO_LARGE, Never.tooLarge(o));
+        throw new NotTaken(Frame.Result.TOO_LARGE, "Too large for the flow of " + name
+            + ": it will never be taken");
       }
       long share = view.memory().share();
       if (e instanceof Overloaded && share > 0 && arrival.counted() > share) {
@@ -302,13 +312,26 @@ final class EngineSideHost implements SideHost {
         // though the engine says only "not now"
         throw new NotTaken(Frame.Result.TOO_LARGE, Never.TOO_LARGE + "It needs about "
             + Sizes.mb(arrival.counted()) + " of working memory, more than all the inboxes may"
-            + " hold");
+            + " hold in memory");
       }
-      // switched off, backed up (Overloaded) or the server stopping: try again later
-      throw new NotTaken(Frame.Result.BUSY, e.getMessage());
+      throw new NotTaken(Frame.Result.BUSY, e instanceof Overloaded
+          ? "No room now in the flow of " + name + ": it is kept and sent again later"
+          // switched off, or the server stopping
+          : name + " does not take messages now: it is kept and sent again later");
     } catch (NodeError e) {
-      throw new NotTaken(Frame.Result.REFUSED, e.getMessage());
+      String own = BridgeIn.noReplyConnected(taker.name());
+      if (own.equals(e.getMessage())) {
+        // Bridge In's own words (nothing on its reply connector), not the engine's: told as is
+        throw new NotTaken(Frame.Result.REFUSED, own);
+      }
+      logNotTaken(arrival, name, e);
+      throw new NotTaken(Frame.Result.REFUSED, "Refused by the flow of " + name);
     }
+  }
+
+  private void logNotTaken(Arrival arrival, String name, Exception e) {
+    view.log().info("Bridge In " + name + " did not take message " + arrival.id() + ": "
+        + e.getMessage());
   }
 
   /**
@@ -316,7 +339,8 @@ final class EngineSideHost implements SideHost {
    * it is counted in and the message is counted from then on, never a second copy. Only an
    * attachment with no lease to come from (none arrives so) is copied, its memory reserved first.
    */
-  private Message attach(Message message, Attached a, MemoryLease lease) throws NotTaken {
+  private Message attach(Message message, Attached a, Arrival arrival) throws NotTaken {
+    MemoryLease lease = arrival.lease();
     byte[] received = a.receivedArray();
     if (received != null && received.length == 0) {
       return message.withAttachment(a.name(), a.contentType(), received);
@@ -329,7 +353,10 @@ final class EngineSideHost implements SideHost {
       a.data().get(bytes);
       return Attachments.attach(message, own, a.name(), a.contentType(), bytes);
     } catch (Overloaded e) {
-      throw new NotTaken(Frame.Result.BUSY, "no room for its attachments now: " + e.getMessage());
+      view.log().info("No room now for the attachments of message " + arrival.id() + ": "
+          + e.getMessage());
+      throw new NotTaken(Frame.Result.BUSY, NotTaken.noRoomForAttachments(
+          arrival.attachments().stream().mapToLong(Attached::size).sum()));
     }
   }
 
