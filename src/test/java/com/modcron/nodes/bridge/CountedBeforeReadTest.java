@@ -5,7 +5,9 @@ import static com.modcron.nodes.bridge.TwoServers.await;
 import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.modcron.bridge.protocol.FrameCodec;
 import com.modcron.bridge.protocol.session.Dialler;
+import com.modcron.bridge.protocol.session.Session;
 import com.modcron.node.Attachment;
 import com.modcron.node.HeldCaller;
 import com.modcron.node.Incoming;
@@ -24,12 +26,17 @@ import com.modcron.nodes.bridge.standin.BytesAttachment;
 import com.modcron.nodes.bridge.standin.StandInMessage;
 import com.modcron.nodes.bridge.standin.StandInNode;
 import com.modcron.nodes.bridge.standin.StandInServer;
+import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -45,14 +52,22 @@ import tools.jackson.databind.JsonNode;
  * flow or refused, and given back on every path.
  *
  * <p>Beta is the engine's adapter (the real {@link EngineSideHost} on a {@link PairingLink});
- * alpha, a stand-in server, sends with a Bridge Out.
+ * alpha, a stand-in server, sends with a Bridge Out, or writes a frame's JSON itself as another
+ * implementation may. Beta's working memory has the figures measured on a 512 MB server (its share,
+ * 64 MB, and the most it gave one reservation alone, 379.3 MB), and each of the shapes that found
+ * faults goes through the count: many tiny records, one very long text, and JSON with leading
+ * characters (a byte order mark, another encoding) that a scan may stop at and the frame reader
+ * still takes. These are a stand-in's figures: the proof is the ladder of sizes on a real server.
  */
 class CountedBeforeReadTest {
   private static final Duration WITHIN = Duration.ofSeconds(20);
-  /** Beta's working memory: what all its inboxes can hold together. */
+  /** Beta's working memory: the share of a 512 MB server (as one reads it: 64 MB). */
   private static final long SHARE = 64L << 20;
-  /** The most one node may ever be given on beta: past the share only when it is given alone. */
-  private static final long EVER = 4 * SHARE;
+  /**
+   * The most one node may ever be given on beta, past the share only when it is given alone: about
+   * what a 512 MB server gave one reservation alone (379.3 MB, measured).
+   */
+  private static final long EVER = 380L << 20;
 
   @TempDir Path dir;
   private volatile Overloaded refusal;
@@ -218,9 +233,13 @@ class CountedBeforeReadTest {
     }
   }
 
+  /** The sending server of the pairing a test runs on. */
+  private volatile StandInServer alphaNow;
+
   /** Alpha listens, with a Bridge Out to 'files'; beta, the engine's adapter, takes 'files'. */
   private void withPairing(Integer maxMessageMiB, Body body) throws Exception {
     try (StandInServer alpha = new StandInServer("alpha", dir.resolve("alpha"))) {
+      alphaNow = alpha;
       alpha.pairing("to-beta", TwoServers.listening("beta", null));
       StandInNode<?> out = alpha.out("a-out", new BridgeOut.Config("to-beta", "files", null,
           null));
@@ -239,11 +258,11 @@ class CountedBeforeReadTest {
     }
   }
 
-  /** 8 MB of small records needs more than this server can ever give: given up in words. */
+  /** 9 MB of small records needs more than this server can ever give: given up in words. */
   @Test
   void neverRoomToReadItIsGivenUpAtTheOtherSideInWords() throws Exception {
     withPairing(null, (out, engine) -> {
-      out.deliver(out.message(smallRecords(8 << 20, 1)));
+      out.deliver(out.message(smallRecords(9 << 20, 1)));
       await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
       assertThat(out.errors().getFirst().what()).startsWith(Never.TOO_LARGE + "Its JSON would"
           + " need about ").endsWith(" of working memory to read, more than this server can ever"
@@ -320,6 +339,90 @@ class CountedBeforeReadTest {
       assertThat(heldAtEmit).hasSize(1);
       await(() -> heldNow.get() == 0, WITHIN, "given back");
     });
+  }
+
+  /**
+   * One very long text, as long as a frame can carry, is counted before it is read (no more than it
+   * needs) and taken whole. It never comes past the share: a text needs about a byte of working
+   * memory a character beside its JSON's bytes, and a frame's JSON is at most 16 MB, so a text
+   * comes to about half of a 512 MB server's share at most.
+   */
+  @Test
+  void oneVeryLongTextIsCountedAndTakenWhole() throws Exception {
+    int chars = FrameCodec.MAX_JSON_BYTES - 1024;
+    String text = "abcdefgh".repeat(chars / 8);
+    withPairing(null, (out, engine) -> {
+      out.deliver(out.message(json("{\"n\": 1, \"text\": \"" + text + "\"}")));
+      await(() -> engine.emitted.size() == 1, WITHIN, "taken");
+      assertThat(asked).as("counted before it was read").hasSize(1);
+      assertThat(asked.getFirst()).as("its text and its bytes, within the share")
+          .isGreaterThan(chars * 3L / 2).isLessThan(SHARE);
+      assertThat(engine.emitted.getFirst().payload().path("text").asString()).hasSize(chars);
+      await(() -> heldNow.get() == 0, WITHIN, "given back once in the flow");
+    });
+  }
+
+  /**
+   * Many tiny records in a frame whose JSON starts with a byte order mark, or is in UTF-16: the
+   * count reads them as the frame reader would and never counts them smaller than the same JSON
+   * plain.
+   */
+  @Test
+  void leadingCharactersAreNeverCountedSmall() throws Exception {
+    withPairing(null, (out, engine) -> {
+      String records = smallRecords(1 << 20, 1).toString();
+      sendJson(utf8(frameJson(records)));
+      await(() -> asked.size() == 1, WITHIN, "the plain one counted");
+      long plain = asked.getFirst();
+      assertThat(plain).as("tiny records count many times their bytes").isGreaterThan(20L << 20);
+      byte[] bom = utf8("\uFEFF" + frameJson(records));
+      sendJson(bom);
+      await(() -> asked.size() == 2, WITHIN, "the one with a byte order mark counted");
+      assertThat(asked.get(1)).as("with a byte order mark").isGreaterThanOrEqualTo(plain);
+      sendJson(frameJson(records).getBytes(StandardCharsets.UTF_16LE));
+      await(() -> asked.size() == 3, WITHIN, "the one in UTF-16 counted");
+      assertThat(asked.get(2)).as("in UTF-16").isGreaterThanOrEqualTo(plain);
+    });
+  }
+
+  private static byte[] utf8(String text) {
+    return text.getBytes(StandardCharsets.UTF_8);
+  }
+
+  /** A message frame's JSON to 'files' with this payload, as the frame writer writes one. */
+  private static String frameJson(String payload) {
+    return "{\"t\":\"msg\",\"id\":\"" + UUID.randomUUID() + "\",\"to\":\"files\",\"call\":false,"
+        + "\"payload\":" + payload + "}";
+  }
+
+  /**
+   * Alpha writes a frame's JSON itself, these very bytes, as another implementation may: in parts
+   * of a transport message each, through its session's own encryption.
+   */
+  private void sendJson(byte[] json) throws Exception {
+    await(() -> TwoServers.side(alphaNow, "to-beta").isUp(), WITHIN, "alpha up");
+    Field current = com.modcron.nodes.bridge.side.Side.class.getDeclaredField("current");
+    current.setAccessible(true);
+    Session session = (Session) current.get(TwoServers.side(alphaNow, "to-beta"));
+    Method encrypted = Session.class.getDeclaredMethod("sendEncrypted", byte[].class);
+    encrypted.setAccessible(true);
+    // the session's send lock held across the parts: nothing else it sends comes between them
+    Field sendLock = Session.class.getDeclaredField("sendLock");
+    sendLock.setAccessible(true);
+    java.util.concurrent.locks.Lock lock = (java.util.concurrent.locks.Lock) sendLock.get(session);
+    int part = FrameCodec.MAX_PART_BYTES;
+    lock.lock();
+    try {
+      for (int at = 0; at < json.length; at += part) {
+        int n = Math.min(part, json.length - at);
+        ByteArrayOutputStream plaintext = new ByteArrayOutputStream(n + 1);
+        plaintext.write(at + n < json.length ? FrameCodec.JSON_PART : FrameCodec.JSON);
+        plaintext.write(json, at, n);
+        encrypted.invoke(session, (Object) plaintext.toByteArray());
+      }
+    } finally {
+      lock.unlock();
+    }
   }
 
   /** One transport message of JSON or less is read without being counted. */
