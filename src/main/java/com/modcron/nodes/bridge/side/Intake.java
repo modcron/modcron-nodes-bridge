@@ -458,8 +458,9 @@ final class Intake {
         notTaken(msg.id());
         hold(session, msg, work.arrivalNanos(), Result.BUSY, e.getMessage());
       } else {
+        // refused, or too large for this server ever: given up at the other side
         keep(msg.id(), "refused " + e.getMessage());
-        send(session, new Ack(msg.id(), Result.REFUSED, e.getMessage()));
+        send(session, new Ack(msg.id(), e.result(), e.getMessage()));
       }
       return;
     } catch (RuntimeException e) {

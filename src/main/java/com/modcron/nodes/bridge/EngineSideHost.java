@@ -22,6 +22,7 @@ import com.modcron.node.Overloaded;
 import com.modcron.nodes.bridge.side.Answering;
 import com.modcron.nodes.bridge.side.Arrival;
 import com.modcron.nodes.bridge.side.ArrivalDetails;
+import com.modcron.nodes.bridge.side.Never;
 import com.modcron.nodes.bridge.side.NotTaken;
 import com.modcron.nodes.bridge.side.SideHost;
 import com.modcron.nodes.bridge.side.Status;
@@ -290,6 +291,10 @@ final class EngineSideHost implements SideHost {
     } catch (MemberGone e) {
       throw new NotTaken(Frame.Result.BUSY, e.getMessage());
     } catch (TriggerDisabled e) {
+      if (e instanceof Overloaded o && Never.said(o)) {
+        // more than the server can ever take: the other side gives it up, never sends it again
+        throw new NotTaken(Frame.Result.TOO_LARGE, Never.TOO_LARGE + o.fact());
+      }
       // switched off, backed up (Overloaded) or the server stopping: try again later
       throw new NotTaken(Frame.Result.BUSY, e.getMessage());
     } catch (NodeError e) {
