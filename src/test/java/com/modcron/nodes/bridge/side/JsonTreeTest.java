@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.bridge.side;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+
+import com.modcron.bridge.protocol.Frame;
+import com.modcron.bridge.protocol.FrameCodec;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * The plugin's copy of the JSON tree estimate gives the figures of the fixture table, the same file
+ * the Node API and the standard plugin are held to, byte for byte; and a frame's JSON part is
+ * counted from the bytes the frame reader reads, never small for one it takes.
+ */
+class JsonTreeTest {
+  static final List<JsonTreeFixtures.Fixture> FIXTURES = fixtures();
+
+  static List<JsonTreeFixtures.Fixture> fixtures() {
+    try {
+      return JsonTreeFixtures.read();
+    } catch (IOException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  @Test
+  void textGivesTheFigureOfEveryFixture() {
+    assertThat(FIXTURES).hasSizeGreaterThan(40);
+    for (JsonTreeFixtures.Fixture f : FIXTURES) {
+      assertThat(JsonTree.estimate(f.text())).as(f.name()).isEqualTo(f.figure());
+      assertThat(JsonTree.estimate(java.nio.CharBuffer.wrap(f.text()))).as(f.name())
+          .isEqualTo(f.figure());
+    }
+  }
+
+  @Test
+  void bytesGiveTheFigureOfTheTextInUtf8Utf16AndLatin1() {
+    List<Charset> unicode = List.of(StandardCharsets.UTF_8, StandardCharsets.UTF_16,
+        StandardCharsets.UTF_16BE, StandardCharsets.UTF_16LE);
+    int latin1 = 0;
+    for (JsonTreeFixtures.Fixture f : FIXTURES) {
+      for (Charset cs : unicode) {
+        assertThat(JsonTree.estimate(f.text().getBytes(cs), cs)).as(f.name() + " " + cs)
+            .isEqualTo(f.figure());
+      }
+      if (StandardCharsets.ISO_8859_1.newEncoder().canEncode(f.text())) {
+        latin1++;
+        assertThat(JsonTree.estimate(f.text().getBytes(StandardCharsets.ISO_8859_1),
+            StandardCharsets.ISO_8859_1)).as(f.name() + " latin-1").isEqualTo(f.figure());
+      }
+    }
+    assertThat(latin1).isGreaterThan(30);
+  }
+
+  /**
+   * A frame's part in UTF-8, as every library writes it, counts what the table says; where the
+   * count cannot read the text to the end of its value (not JSON, nesting past what it counts, no
+   * value at all) it counts more, never less.
+   */
+  @Test
+  void aFramesUtf8PartGivesTheFigureOfEveryFixtureItReadsToTheEnd() {
+    int same = 0;
+    for (JsonTreeFixtures.Fixture f : FIXTURES) {
+      long got = JsonTree.ofFrame(f.text().getBytes(StandardCharsets.UTF_8));
+      assertThat(got).as(f.name()).isGreaterThanOrEqualTo(f.figure());
+      if (!f.name().startsWith("not-json") && !f.name().equals("deep-201")
+          && !f.name().equals("whitespace-only")) {
+        same++;
+        assertThat(got).as(f.name()).isEqualTo(f.figure());
+      }
+    }
+    assertThat(same).isGreaterThan(35);
+  }
+
+  /** A text longer than the decoder's piece: the pieces must not change a figure. */
+  @Test
+  void aTextOverManyPiecesGivesTheSameFigureAsText() {
+    StringBuilder b = new StringBuilder("[");
+    for (int i = 0; i < 3000; i++) {
+      b.append(i == 0 ? "" : ",").append("\"").append("é€x".repeat(i % 7)).append(i).append("\"");
+    }
+    String text = b.append("]").toString();
+    long figure = JsonTree.estimate(text);
+    assertThat(figure).isGreaterThan(100_000);
+    assertThat(JsonTree.ofFrame(text.getBytes(StandardCharsets.UTF_8))).isEqualTo(figure);
+    assertThat(JsonTree.ofFrame(text.getBytes(StandardCharsets.UTF_16LE))).isEqualTo(figure);
+  }
+
+  /**
+   * The estimate sees the bytes the frame reader reads, with the frame reader's mapper: a part
+   * with what the reader passes over first (a byte order mark, white space) or in another
+   * encoding it finds by itself (UTF-16, UTF-32) is counted as large as the plain part, never as
+   * the few bytes a count that stopped at the first character would give.
+   */
+  @Test
+  void aPartTheReaderTakesIsNeverCountedSmallForWhatComesFirst() throws IOException {
+    byte[] plain = msgOfSmallRecords(20_000);
+    long figure = JsonTree.ofFrame(plain);
+    assertThat(figure).isGreaterThan(20L * plain.length);
+    List<String> taken = new ArrayList<>();
+    for (Map.Entry<String, byte[]> v : variants(plain).entrySet()) {
+      if (reads(v.getValue())) {
+        taken.add(v.getKey());
+        assertThat(JsonTree.ofFrame(v.getValue())).as(v.getKey()).isGreaterThanOrEqualTo(figure);
+      }
+    }
+    assertThat(taken).contains("white space", "UTF-8 mark", "UTF-16BE", "UTF-16LE");
+  }
+
+  /** Nested deeper than the count goes, but within what the frame reader reads: counted large. */
+  @Test
+  void aPartNestedDeeperThanTheCountIsNotCountedSmall() {
+    int depth = JsonTree.MAX_NESTING_DEPTH + 50;
+    String text = "[".repeat(depth) + "1" + "]".repeat(depth);
+    byte[] json = ("{\"k\":\"x\",\"deep\":" + text + "}").getBytes(StandardCharsets.UTF_8);
+    assertThat(JsonTree.ofFrame(json)).isGreaterThanOrEqualTo(JsonTree.UNREAD_PER_BYTE * json.length);
+  }
+
+  /** A part that is not JSON costs the count little and is left to the reader to refuse. */
+  @Test
+  void notJsonIsCountedWithoutFailing() {
+    assertThatCode(() -> JsonTree.ofFrame(new byte[0])).doesNotThrowAnyException();
+    assertThatCode(() -> JsonTree.ofFrame(new byte[] {(byte) 0xFF})).doesNotThrowAnyException();
+    assertThatCode(() -> JsonTree.ofFrame("{\"k\":".getBytes(StandardCharsets.UTF_8)))
+        .doesNotThrowAnyException();
+  }
+
+  /**
+   * One text of twenty million characters among small values: the count allocates nothing the size
+   * of it (a copy would be 20 MB at the least).
+   */
+  @Test
+  void aTextOfTwentyMillionCharactersIsNeverCopied() {
+    byte[] json = ("[{\"v\":\"" + "abcdefgh".repeat(2_500_000) + "\"},1,\"x\"]")
+        .getBytes(StandardCharsets.UTF_8);
+    long[] figure = new long[1];
+    long allocated = allocatedBy(() -> figure[0] = JsonTree.ofFrame(json));
+    assertThat(figure[0]).isBetween(20_000_000L, 20_100_000L); // the text once, its Latin-1 bytes
+    assertThat(allocated).as("allocated bytes").isLessThan(1_000_000);
+  }
+
+  /**
+   * Sixteen megabytes of small records: counted as the tree they make (over 40 bytes a byte), with
+   * nothing built. What the count allocates is short-lived and well under the bytes themselves
+   * (the parser's place of each text, as many as the texts, until the compiler takes it away).
+   */
+  @Test
+  void sixteenMegabytesOfSmallRecordsAreCountedWithNothingBuilt() {
+    ByteArrayOutputStream out = new ByteArrayOutputStream(16 << 20);
+    byte[] record = "{\"i\":1,\"v\":\"ab\"},".getBytes(StandardCharsets.UTF_8);
+    out.write('[');
+    while (out.size() + record.length < (16 << 20) - 2) {
+      out.writeBytes(record);
+    }
+    out.writeBytes("1]".getBytes(StandardCharsets.UTF_8));
+    byte[] json = out.toByteArray();
+    long[] figure = new long[1];
+    long allocated = allocatedBy(() -> figure[0] = JsonTree.ofFrame(json));
+    assertThat(figure[0]).as("16 MB of small records").isGreaterThan(40L * json.length);
+    assertThat(allocated).as("allocated bytes").isLessThan(4L * json.length);
+  }
+
+  private static boolean reads(byte[] json) {
+    try {
+      FrameCodec.mapper().readTree(json);
+      return true;
+    } catch (RuntimeException e) {
+      return false;
+    }
+  }
+
+  private static byte[] msgOfSmallRecords(int n) {
+    StringBuilder b = new StringBuilder("[");
+    for (int i = 0; i < n; i++) {
+      b.append(i == 0 ? "" : ",").append("{\"i\":1,\"v\":\"ab\"}");
+    }
+    JsonNode payload = FrameCodec.mapper().readTree(b.append("]").toString());
+    Frame msg = new Frame.Msg(UUID.randomUUID(), "in", false, null, payload, Map.of(), null, null,
+        List.of(), List.of());
+    byte[] json = FrameCodec.mapper().writeValueAsBytes(msg);
+    assertThat(FrameCodec.mapper().readValue(json, Frame.class)).isInstanceOf(Frame.Msg.class);
+    return json;
+  }
+
+  private static Map<String, byte[]> variants(byte[] plain) {
+    String text = new String(plain, StandardCharsets.UTF_8);
+    Map<String, byte[]> all = new java.util.LinkedHashMap<>();
+    all.put("white space", (" \n\t\r " + text).getBytes(StandardCharsets.UTF_8));
+    all.put("UTF-8 mark", ("\uFEFF" + text).getBytes(StandardCharsets.UTF_8));
+    all.put("UTF-16", text.getBytes(StandardCharsets.UTF_16));
+    all.put("UTF-16BE", text.getBytes(StandardCharsets.UTF_16BE));
+    all.put("UTF-16LE", text.getBytes(StandardCharsets.UTF_16LE));
+    all.put("UTF-32", text.getBytes(Charset.forName("UTF-32")));
+    all.put("UTF-32BE", text.getBytes(Charset.forName("UTF-32BE")));
+    all.put("UTF-32LE", text.getBytes(Charset.forName("UTF-32LE")));
+    all.put("UTF-32LE mark", ("\uFEFF" + text).getBytes(Charset.forName("UTF-32LE")));
+    return all;
+  }
+
+  private static long allocatedBy(Runnable work) {
+    var threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+    long id = Thread.currentThread().threadId();
+    long before = threads.getThreadAllocatedBytes(id);
+    work.run();
+    return threads.getThreadAllocatedBytes(id) - before;
+  }
+}
