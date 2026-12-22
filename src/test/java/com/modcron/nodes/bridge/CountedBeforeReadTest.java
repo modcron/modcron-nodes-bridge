@@ -6,6 +6,7 @@ import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.modcron.bridge.protocol.Frame;
 import com.modcron.bridge.protocol.FrameCodec;
 import com.modcron.bridge.protocol.session.Dialler;
 import com.modcron.bridge.protocol.session.Session;
@@ -78,6 +79,8 @@ class CountedBeforeReadTest {
   private volatile long share = SHARE;
   /** Whether beta refuses more than it can ever give as a server on Node API 0.21 or later does. */
   private volatile boolean saysNever;
+  /** The most beta can ever give one reservation: {@link #EVER}, or less for a test. */
+  private volatile long ever = EVER;
   /** How many asks for working memory beta refuses for now ("not now") before it gives. */
   private final AtomicInteger notNow = new AtomicInteger();
   private final AtomicLong heldNow = new AtomicLong();
@@ -94,11 +97,11 @@ class CountedBeforeReadTest {
     @Override
     public MemoryLease reserve(long bytes) throws Overloaded {
       asked.add(bytes);
-      if (bytes > EVER && saysNever) {
+      if (bytes > ever && saysNever) {
         throw new SayingNever("files in asked for " + bytes + " bytes of working memory; others"
             + " hold it. Try again when they finish.", true);
       }
-      if (bytes > EVER) {
+      if (bytes > ever) {
         throw new Overloaded("files in asked for " + bytes + " bytes of working memory: more than"
             + " this server can ever give one node (heap 512 MB)");
       }
@@ -518,18 +521,55 @@ class CountedBeforeReadTest {
   }
 
   /**
-   * A message's attachments are reserved in working memory as their sizes arrive, before their
-   * chunks: the reservation is their size, apart from what the message's JSON is counted at.
+   * A message's attachments are reserved in working memory at their size as the message arrives,
+   * before any of their chunks: alpha sends the message's frame alone, and beta holds the room.
    */
   @Test
   void theAttachmentsAreReservedAtTheirSizeAsTheyArrive() throws Exception {
     withPairing(null, (out, engine) -> {
-      byte[] file = new byte[300_000];
+      Frame msg = new Frame.Msg(UUID.randomUUID(), "files", false, null, json("{\"n\": 1}"),
+          Map.of(), null, null, List.of(), List.of(new Frame.AttachmentInfo("f.bin",
+              "application/octet-stream", 300_000, "00".repeat(32))));
+      sendJson(FrameCodec.mapper().writeValueAsBytes(msg));
+      await(() -> heldNow.get() == 300_000, WITHIN,
+          "the attachment's room held before its chunks: " + heldNow.get());
+      assertThat(asked).as("its size reserved").contains(300_000L);
+      assertThat(engine.emitted).as("not taken before its chunks").isEmpty();
+    });
+  }
+
+  /**
+   * Attachments larger than the server can ever give, as an older server says it in its words:
+   * the other side is told in the plugin's words that it is too large and gives it up, never
+   * sending it again.
+   */
+  @Test
+  void attachmentsTheServerCanNeverHoldAreGivenUpInWords() throws Exception {
+    assumeTrue(OlderServer.refusalSaysNeverOnlyInWords(), "an older server's refusal");
+    attachmentsTheServerCanNeverHoldAreGivenUp();
+  }
+
+  /** The same, as a server on Node API 0.21 or later says it by {@code never()}. */
+  @Test
+  void attachmentsTheServerSaysItCanNeverHoldAreGivenUp() throws Exception {
+    saysNever = true;
+    attachmentsTheServerCanNeverHoldAreGivenUp();
+  }
+
+  private void attachmentsTheServerCanNeverHoldAreGivenUp() throws Exception {
+    ever = 1 << 20;
+    withPairing(null, (out, engine) -> {
       out.deliver(out.message(json("{\"n\": 1}")).withAttachment("f.bin",
-          "application/octet-stream", file));
-      await(() -> engine.emitted.size() == 1, WITHIN, "taken: " + out.errors());
-      assertThat(asked).as("the attachment's size reserved").contains(300_000L);
-      assertThat(out.errors()).isEmpty();
+          "application/octet-stream", new byte[2 << 20]));
+      await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
+      assertThat(out.errors().getFirst().what()).isEqualTo(Never.TOO_LARGE + "Its attachment"
+          + " would need about 2 MB of working memory, more than this server can ever give."
+          + " Send smaller attachments, or split them over several messages");
+      assertThat(engine.emitted).isEmpty();
+      assertThat(heldNow.get()).isZero();
+      int asks = asked.size();
+      Thread.sleep(1000);
+      assertThat(asked).as("never sent again").hasSize(asks);
     });
   }
 

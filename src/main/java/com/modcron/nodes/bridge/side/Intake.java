@@ -443,6 +443,15 @@ final class Intake {
         leases.put(id, host.memory().reserve(attachmentBytes));
       } catch (Overloaded e) {
         inflow.skipping.add(id);
+        if (Never.said(e)) {
+          // the server can never give it: the other side gives it up, never sends it again
+          release(id);
+          host.log().info("Never room for the attachments of message " + id + ": "
+              + e.getMessage());
+          send(session, new Ack(id, Result.TOO_LARGE,
+              NotTaken.neverRoomForAttachments(attachmentBytes, infos.size())));
+          return;
+        }
         if (frame instanceof Frame.Msg msg) {
           synchronized (this) {
             if (inflow.heldAt(msg.to()) == null) {

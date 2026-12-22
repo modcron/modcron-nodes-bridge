@@ -14,6 +14,7 @@ import com.modcron.node.Incoming;
 import com.modcron.node.Logger;
 import com.modcron.node.Member;
 import com.modcron.node.Members;
+import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeMemory;
@@ -52,6 +53,8 @@ class AckWordsTest {
   private final List<String> logged = new CopyOnWriteArrayList<>();
   private volatile Exception thrown;
   private volatile RuntimeException makingFails;
+  /** What the server's working memory throws when asked for room, or null for none counted. */
+  private volatile Overloaded memoryRefuses;
 
   private final class Engine implements EngineSideHost.View {
     @Override public String serviceName() { return "to-alpha"; }
@@ -69,7 +72,18 @@ class AckWordsTest {
         @Override public void error(String message, Throwable cause) { logged.add(message); }
       };
     }
-    @Override public NodeMemory memory() { return NodeMemory.UNCOUNTED; }
+    @Override public NodeMemory memory() {
+      Overloaded refuses = memoryRefuses;
+      if (refuses == null) {
+        return NodeMemory.UNCOUNTED;
+      }
+      return new NodeMemory() {
+        @Override public MemoryLease reserve(long bytes) throws Overloaded { throw refuses; }
+        @Override public MemoryLease reserve(long bytes, Duration wait) throws Overloaded {
+          throw refuses;
+        }
+      };
+    }
     @Override public void statusText(String words) {}
     @Override public String serverId() { return "beta-id"; }
     @Override public String serverName() { return "beta"; }
@@ -132,6 +146,53 @@ class AckWordsTest {
     assertThat(no).as("not taken").isNotNull();
     assertThat(no.result()).isEqualTo(result);
     assertThat(no.getMessage()).isEqualTo(words).doesNotContain("ENGINE").doesNotContain("512");
+    assertThat(logged).as("the engine's words in the server's log")
+        .anyMatch(l -> l.contains(ENGINE));
+  }
+
+  /**
+   * An attachment that arrives with no working memory held for it is copied, its memory reserved
+   * first: a server that can never give it is told too large in the plugin's words, one that has
+   * no room now busy.
+   */
+  @Test
+  void attachmentsNeverRoomInTheServersWords() {
+    assumeTrue(OlderServer.refusalSaysNeverOnlyInWords(), "an older server's refusal");
+    memoryRefuses = new Overloaded(ENGINE + ": more than this server can ever give one node");
+    toldInOwnWordsOfAnAttachment(Frame.Result.TOO_LARGE, "Too large for this server: it will"
+        + " never be taken. Its attachment would need about 2 MB of working memory, more than"
+        + " this server can ever give. Send smaller attachments, or split them over several"
+        + " messages");
+  }
+
+  @Test
+  void attachmentsNeverRoomSaidByTheServer() {
+    memoryRefuses = new SayingNever(ENGINE, true);
+    toldInOwnWordsOfAnAttachment(Frame.Result.TOO_LARGE, "Too large for this server: it will"
+        + " never be taken. Its attachment would need about 2 MB of working memory, more than"
+        + " this server can ever give. Send smaller attachments, or split them over several"
+        + " messages");
+  }
+
+  @Test
+  void attachmentsNoRoomNow() {
+    memoryRefuses = new SayingNever(ENGINE + ": others hold it", false);
+    toldInOwnWordsOfAnAttachment(Frame.Result.BUSY,
+        "No room now for its attachments (2 MB): it is kept and sent again later");
+  }
+
+  private void toldInOwnWordsOfAnAttachment(Frame.Result result, String words) {
+    logged.clear();
+    EngineSideHost host = new EngineSideHost(new Engine());
+    Taker taker = new Taker("in1", "files", "", null, true, ArrivalDetails.NONE);
+    Attached file = new Attached("f.bin", "application/octet-stream",
+        java.nio.ByteBuffer.wrap(new byte[2 << 20]));
+    Arrival arrival = new Arrival(UUID.randomUUID(), "files", json("{\"n\": 1}"), Map.of(), 5,
+        "t", List.of(), List.of(file), null, 0);
+    NotTaken no = catchThrowableOfType(NotTaken.class, () -> host.hand(taker, arrival, null, null));
+    assertThat(no).as("not taken").isNotNull();
+    assertThat(no.result()).isEqualTo(result);
+    assertThat(no.getMessage()).isEqualTo(words).doesNotContain("ENGINE");
     assertThat(logged).as("the engine's words in the server's log")
         .anyMatch(l -> l.contains(ENGINE));
   }

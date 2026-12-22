@@ -27,6 +27,19 @@ public final class NotTaken extends Exception {
   }
 
   /**
+   * {@return what the other side is told when the server can never give the memory a message's
+   * attachments need}
+   *
+   * @param bytes the attachments' size
+   * @param count how many attachments there are
+   */
+  public static String neverRoomForAttachments(long bytes, int count) {
+    return Never.TOO_LARGE + (count == 1 ? "Its attachment" : "Its attachments")
+        + " would need about " + Sizes.mb(bytes) + " of working memory, more than this server"
+        + " can ever give. Send smaller attachments, or split them over several messages";
+  }
+
+  /**
    * {@return what the other side is told when there is no room now for a message's attachments}
    *
    * @param bytes the attachments' size

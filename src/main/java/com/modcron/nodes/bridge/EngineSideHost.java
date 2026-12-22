@@ -353,10 +353,16 @@ final class EngineSideHost implements SideHost {
       a.data().get(bytes);
       return Attachments.attach(message, own, a.name(), a.contentType(), bytes);
     } catch (Overloaded e) {
+      long bytes = arrival.attachments().stream().mapToLong(Attached::size).sum();
+      if (Never.said(e)) {
+        view.log().info("Never room for the attachments of message " + arrival.id() + ": "
+            + e.getMessage());
+        throw new NotTaken(Frame.Result.TOO_LARGE, NotTaken.neverRoomForAttachments(bytes,
+            arrival.attachments().size()));
+      }
       view.log().info("No room now for the attachments of message " + arrival.id() + ": "
           + e.getMessage());
-      throw new NotTaken(Frame.Result.BUSY, NotTaken.noRoomForAttachments(
-          arrival.attachments().stream().mapToLong(Attached::size).sum()));
+      throw new NotTaken(Frame.Result.BUSY, NotTaken.noRoomForAttachments(bytes));
     }
   }
 
