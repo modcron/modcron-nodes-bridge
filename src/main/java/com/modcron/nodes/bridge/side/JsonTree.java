@@ -14,6 +14,7 @@ import java.util.Set;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.base.ParserBase;
 import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -131,6 +132,20 @@ final class JsonTree {
      * if any is past Latin-1.
      */
     long textBytes(long from, long to);
+
+    /**
+     * What the text from a value's opening quote ({@code from}) to the next token takes, as {@link
+     * #textBytes} with that token's place: the text's characters, its closing quote and what
+     * stands between it and the next token (spaces, line ends, a comma). Asked once the parser
+     * has read the next token, so what follows the text is well formed and it is found here,
+     * without asking the parser where it is.
+     */
+    long textBytesToNextToken(long from);
+  }
+
+  /** Whether a character may stand between a text value and the token that follows it. */
+  private static boolean between(char c) {
+    return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == ',';
   }
 
   /** The text is there to read, whole. */
@@ -144,6 +159,28 @@ final class JsonTree {
         wide = source.charAt(i) > 0xFF;
       }
       return wide ? 2L * (b - a) : (b - a);
+    }
+
+    @Override
+    public long textBytesToNextToken(long from) {
+      int b = (int) Math.max(0, from + 1);
+      boolean escaped = false;
+      boolean closed = false;
+      for (; b < source.length(); b++) {
+        char c = source.charAt(b);
+        if (closed) {
+          if (!between(c)) {
+            break;
+          }
+        } else if (escaped) {
+          escaped = false;
+        } else if (c == '\\') {
+          escaped = true;
+        } else if (c == '"') {
+          closed = true;
+        }
+      }
+      return textBytes(from, b);
     }
   }
 
@@ -201,6 +238,36 @@ final class JsonTree {
       }
       return wide ? 2 * chars : chars;
     }
+
+    @Override
+    public long textBytesToNextToken(long from) {
+      long a = Math.max(position, from + 1);
+      while (position < a && fill()) {
+        int skip = (int) Math.min(a - position, limit - at);
+        at += skip;
+        position += skip;
+      }
+      long chars = 0;
+      boolean wide = false;
+      boolean escaped = false;
+      boolean closed = false;
+      for (; fill(); at++, position++, chars++) {
+        char c = piece[at];
+        if (closed) {
+          if (!between(c)) {
+            break;
+          }
+        } else if (escaped) {
+          escaped = false;
+        } else if (c == '\\') {
+          escaped = true;
+        } else if (c == '"') {
+          closed = true;
+        }
+        wide |= c > 0xFF;
+      }
+      return wide ? 2 * chars : chars;
+    }
   }
 
   /** A read of the characters, with nothing copied. */
@@ -235,6 +302,16 @@ final class JsonTree {
    */
   private record Count(long figure, boolean whole) {}
 
+  /**
+   * {@return where the parser's current token, a value, starts} The parser of a reader says it
+   * without making a location for it; a location costs memory for every text of a large message.
+   */
+  private static long tokenAt(JsonParser p) {
+    return p instanceof ParserBase base
+        ? base.getTokenCharacterOffset() - 1
+        : p.currentTokenLocation().getCharOffset();
+  }
+
   private static Count count(Reader reader, Source source) {
     Containers c = new Containers();
     long values = 64;
@@ -245,7 +322,7 @@ final class JsonTree {
     try (JsonParser p = MAPPER.createParser(reader)) {
       for (JsonToken t; (t = p.nextToken()) != null; ) {
         if (stringAt >= 0) {
-          values += text(source.textBytes(stringAt, p.currentTokenLocation().getCharOffset()));
+          values += text(source.textBytesToNextToken(stringAt));
           stringAt = -1;
         }
         switch (t) {
@@ -271,7 +348,7 @@ final class JsonTree {
             // (its escapes count as written, at least what they become)
             c.item();
             values += 16;
-            stringAt = p.currentTokenLocation().getCharOffset();
+            stringAt = tokenAt(p);
           }
           case VALUE_NUMBER_INT -> {
             c.item();

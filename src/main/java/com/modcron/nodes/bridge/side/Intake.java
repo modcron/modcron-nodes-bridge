@@ -427,17 +427,17 @@ final class Intake {
     // sent again: its chunks are this time's (the chunks of one message come together)
     inflow.skipping.remove(id);
     long arrival = System.nanoTime();
-    long size = FrameCodec.encode(frame).jsonBytes();
+    long attachmentBytes = 0;
     for (AttachmentInfo info : infos) {
-      size += info.size();
+      attachmentBytes += info.size();
     }
+    long size = FrameCodec.encode(frame).jsonBytes() + attachmentBytes;
     if (size > maxMessageBytes) {
       inflow.skipping.add(id);
       release(id);
       send(session, new Ack(id, Result.TOO_LARGE, tooLarge(size)));
       return;
     }
-    long attachmentBytes = size - FrameCodec.encode(frame).jsonBytes();
     if (attachmentBytes > 0) {
       try {
         leases.put(id, host.memory().reserve(attachmentBytes));
