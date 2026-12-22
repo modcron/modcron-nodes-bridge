@@ -96,6 +96,9 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **0.7.1:** Bridge In now uses less working memory while it counts the JSON of a large message, and works out a
+  message's size once instead of twice. The figures it counts are the same as in 0.7.0. A message whose attachments
+  the server can never hold is now refused as too large, so the other side gives it up instead of sending it again.
 - **0.7.0:** Bridge In counts a message's JSON before it reads it: what its value would need is reserved in the
   server's working memory first, because a list of small records takes many times its text. When the server can
   never give that much, the other side is told the message is too large (it will never fit), in words, and gives it
