@@ -222,6 +222,16 @@ class JsonTreeTest {
         + "\r\n".repeat(30) + "}", figure(1080));
     figures.put("[\"\\\"" + "abcdefgh".repeat(5) + "\",1]", figure(472));
     figures.put("[\"a\\\\\"," + "1234567890,".repeat(8) + "\"z\"]", figure(608));
+    figures.put("[\"abcdefg\"]", figure(416));
+    figures.put("[\"abcdefghijklmno\"]", figure(424));
+    figures.put("{\"a\":\"abcdefg\"}", figure(776));
+    figures.put("{\"a\":\"abcdefghijklmno\"}", figure(784));
+    figures.put("[\"abcdefg\",1]", figure(440));
+    figures.put("[\"abcdefghijklmno\",\"x\"]", figure(496));
+    figures.put("{\"a\":\"abcdefg\",\"b\":1}", figure(944));
+    figures.put("[[\"abcdefg\"],{\"a\":\"abcdefghijklmno\"}]", figure(1424));
+    figures.put("[\"abcdefg\"\n]", figure(424));
+    figures.put("{\"a\":\"abcdefg\" }", figure(784));
     figures.put("[\"abc", new long[] {200, 864, 1344, 1664, 1984});
     figures.put("{\"a\":\"x\\\"", new long[] {392, 1504, 1984, 2944, 3264});
     figures.put("[\"a\\\\\" , \"b", new long[] {264, 1824, 2304, 3584, 3904});

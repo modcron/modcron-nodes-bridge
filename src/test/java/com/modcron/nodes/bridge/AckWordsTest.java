@@ -181,14 +181,32 @@ class AckWordsTest {
         "No room now for its attachments (2 MB): it is kept and sent again later");
   }
 
+  /** Two attachments the server can never hold: the words say them both. */
+  @Test
+  void attachmentsNeverRoomForTwoSaysThemBoth() {
+    memoryRefuses = new SayingNever(ENGINE, true);
+    toldInOwnWordsOfAttachments(Frame.Result.TOO_LARGE, "Too large for this server: it will"
+        + " never be taken. Its attachments would need about 2 MB of working memory, more than"
+        + " this server can ever give. Send smaller attachments, or split them over several"
+        + " messages", 2);
+  }
+
   private void toldInOwnWordsOfAnAttachment(Frame.Result result, String words) {
+    toldInOwnWordsOfAttachments(result, words, 1);
+  }
+
+  /** Attachments of 2 MB in all, {@code count} of them, that arrive with no memory held. */
+  private void toldInOwnWordsOfAttachments(Frame.Result result, String words, int count) {
     logged.clear();
     EngineSideHost host = new EngineSideHost(new Engine());
     Taker taker = new Taker("in1", "files", "", null, true, ArrivalDetails.NONE);
-    Attached file = new Attached("f.bin", "application/octet-stream",
-        java.nio.ByteBuffer.wrap(new byte[2 << 20]));
+    List<Attached> files = new java.util.ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      files.add(new Attached("f" + i + ".bin", "application/octet-stream",
+          java.nio.ByteBuffer.wrap(new byte[(2 << 20) / count])));
+    }
     Arrival arrival = new Arrival(UUID.randomUUID(), "files", json("{\"n\": 1}"), Map.of(), 5,
-        "t", List.of(), List.of(file), null, 0);
+        "t", List.of(), files, null, 0);
     NotTaken no = catchThrowableOfType(NotTaken.class, () -> host.hand(taker, arrival, null, null));
     assertThat(no).as("not taken").isNotNull();
     assertThat(no.result()).isEqualTo(result);

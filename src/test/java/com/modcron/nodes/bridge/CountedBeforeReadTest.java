@@ -556,12 +556,36 @@ class CountedBeforeReadTest {
     attachmentsTheServerCanNeverHoldAreGivenUp();
   }
 
+  /** Two attachments the server can never hold: the words say them both. */
+  @Test
+  void twoAttachmentsTheServerSaysItCanNeverHoldAreNamedBoth() throws Exception {
+    saysNever = true;
+    ever = 1 << 20;
+    withPairing(null, (out, engine) -> {
+      out.deliver(out.message(json("{\"n\": 1}"))
+          .withAttachment("a.bin", "application/octet-stream", new byte[1 << 20])
+          .withAttachment("b.bin", "application/octet-stream", new byte[1 << 20]));
+      await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
+      assertThat(out.errors().getFirst().what()).isEqualTo(Never.TOO_LARGE + "Its attachments"
+          + " would need about 2 MB of working memory, more than this server can ever give."
+          + " Send smaller attachments, or split them over several messages");
+      assertThat(engine.emitted).isEmpty();
+    });
+  }
+
+  /**
+   * Its JSON, one long text, is counted before it is read and fits; its attachment never does:
+   * refused once, nothing of it left held (the room its JSON was read in given back), never sent
+   * again, and the next message to the same name taken without waiting for it.
+   */
   private void attachmentsTheServerCanNeverHoldAreGivenUp() throws Exception {
     ever = 1 << 20;
     withPairing(null, (out, engine) -> {
-      out.deliver(out.message(json("{\"n\": 1}")).withAttachment("f.bin",
-          "application/octet-stream", new byte[2 << 20]));
+      out.deliver(out.message(json("{\"n\": 1, \"text\": \"" + "x".repeat(200_000) + "\"}"))
+          .withAttachment("f.bin", "application/octet-stream", new byte[2 << 20]));
       await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
+      assertThat(asked).as("its JSON counted and given room first")
+          .anySatisfy(a -> assertThat(a).isGreaterThan(200_000L).isLessThan(1L << 20));
       assertThat(out.errors().getFirst().what()).isEqualTo(Never.TOO_LARGE + "Its attachment"
           + " would need about 2 MB of working memory, more than this server can ever give."
           + " Send smaller attachments, or split them over several messages");
@@ -570,6 +594,32 @@ class CountedBeforeReadTest {
       int asks = asked.size();
       Thread.sleep(1000);
       assertThat(asked).as("never sent again").hasSize(asks);
+      assertThat(heldNow.get()).as("nothing of it left held").isZero();
+      out.deliver(out.message(json("{\"n\": 2}")));
+      await(() -> engine.emitted.size() == 1, Duration.ofSeconds(5),
+          "the next message to 'files' not held for it: " + out.errors());
+      assertThat(out.errors()).as("one answer for it, the first").hasSize(1);
+    });
+  }
+
+  /**
+   * A message whose JSON is under the largest message but whose attachments take it over is
+   * refused as too large as it arrives: nothing reserved for it, the session goes on. Alpha writes
+   * the frame itself (its own sender checks the size before sending).
+   */
+  @Test
+  void attachmentsThatTakeAMessageOverTheLargestAreRefusedBeforeAnythingIsReserved()
+      throws Exception {
+    withPairing(1, (out, engine) -> {
+      Frame msg = new Frame.Msg(UUID.randomUUID(), "files", false, null, json("{\"n\": 1}"),
+          Map.of(), null, null, List.of(), List.of(new Frame.AttachmentInfo("f.bin",
+              "application/octet-stream", 2 << 20, "00".repeat(32))));
+      sendJson(FrameCodec.mapper().writeValueAsBytes(msg));
+      Thread.sleep(1500);
+      assertThat(asked).as("nothing reserved for its attachment").doesNotContain(2L << 20);
+      assertThat(heldNow.get()).isZero();
+      out.deliver(out.message(json("{\"n\": 2}")));
+      await(() -> engine.emitted.size() == 1, WITHIN, "the session goes on: " + out.errors());
     });
   }
 
