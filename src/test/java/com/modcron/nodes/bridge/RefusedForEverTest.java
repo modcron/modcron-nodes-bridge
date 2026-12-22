@@ -4,6 +4,7 @@ package com.modcron.nodes.bridge;
 import static com.modcron.nodes.bridge.TwoServers.await;
 import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.modcron.bridge.protocol.session.Dialler;
 import com.modcron.node.HeldCaller;
@@ -17,6 +18,7 @@ import com.modcron.node.NodeMemory;
 import com.modcron.node.Overloaded;
 import com.modcron.node.OwnSecrets;
 import com.modcron.node.ServiceRole;
+import com.modcron.nodes.bridge.standin.OlderServer;
 import com.modcron.nodes.bridge.standin.SayingNever;
 import com.modcron.nodes.bridge.standin.StandInMessage;
 import com.modcron.nodes.bridge.standin.StandInNode;
@@ -170,6 +172,7 @@ class RefusedForEverTest {
   /** An older server says it in its words. */
   @Test
   void neverInTheServersWordsIsGivenUpAtTheOtherSide() throws Exception {
+    assumeTrue(OlderServer.refusalSaysNeverOnlyInWords(), "an older server's refusal");
     refusal = new Overloaded(NEVER_WORDS);
     withPairing(null, (out, engine) -> {
       out.deliver(out.message(json("{\"n\": 1}")));

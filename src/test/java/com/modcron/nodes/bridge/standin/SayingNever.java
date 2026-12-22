@@ -24,6 +24,7 @@ public final class SayingNever extends Overloaded {
   }
 
   /** {@return whether the server can never give it} */
+  @SuppressWarnings("MissingOverride") // overrides it on Node API 0.21 and later only
   public boolean never() {
     return never;
   }

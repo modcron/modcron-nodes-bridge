@@ -4,6 +4,7 @@ package com.modcron.nodes.bridge;
 import static com.modcron.nodes.bridge.TwoServers.await;
 import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.modcron.bridge.protocol.FrameCodec;
 import com.modcron.bridge.protocol.session.Dialler;
@@ -23,6 +24,8 @@ import com.modcron.node.OwnSecrets;
 import com.modcron.node.ServiceRole;
 import com.modcron.nodes.bridge.side.Never;
 import com.modcron.nodes.bridge.standin.BytesAttachment;
+import com.modcron.nodes.bridge.standin.OlderServer;
+import com.modcron.nodes.bridge.standin.SayingNever;
 import com.modcron.nodes.bridge.standin.StandInMessage;
 import com.modcron.nodes.bridge.standin.StandInNode;
 import com.modcron.nodes.bridge.standin.StandInServer;
@@ -73,6 +76,8 @@ class CountedBeforeReadTest {
   private volatile Overloaded refusal;
   /** The share beta's working memory says it has: 0 where it does not say (not counted). */
   private volatile long share = SHARE;
+  /** Whether beta refuses more than it can ever give as a server on Node API 0.21 or later does. */
+  private volatile boolean saysNever;
   /** How many asks for working memory beta refuses for now ("not now") before it gives. */
   private final AtomicInteger notNow = new AtomicInteger();
   private final AtomicLong heldNow = new AtomicLong();
@@ -89,6 +94,10 @@ class CountedBeforeReadTest {
     @Override
     public MemoryLease reserve(long bytes) throws Overloaded {
       asked.add(bytes);
+      if (bytes > EVER && saysNever) {
+        throw new SayingNever("files in asked for " + bytes + " bytes of working memory; others"
+            + " hold it. Try again when they finish.", true);
+      }
       if (bytes > EVER) {
         throw new Overloaded("files in asked for " + bytes + " bytes of working memory: more than"
             + " this server can ever give one node (heap 512 MB)");
@@ -263,6 +272,7 @@ class CountedBeforeReadTest {
   /** 9 MB of small records needs more than this server can ever give: given up in words. */
   @Test
   void neverRoomToReadItIsGivenUpAtTheOtherSideInWords() throws Exception {
+    assumeTrue(OlderServer.refusalSaysNeverOnlyInWords(), "an older server's refusal");
     withPairing(null, (out, engine) -> {
       out.deliver(out.message(smallRecords(9 << 20, 1)));
       await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
@@ -272,6 +282,27 @@ class CountedBeforeReadTest {
           .doesNotContain("512").doesNotContain("64 MB");
       assertThat(asked).as("counted before it was read").hasSize(1);
       assertThat(asked.getFirst()).as("the estimate and the bytes").isGreaterThan(EVER);
+      assertThat(engine.emitted).isEmpty();
+      assertThat(heldNow.get()).isZero();
+      Thread.sleep(1000);
+      assertThat(asked).as("never sent again").hasSize(1);
+    });
+  }
+
+  /**
+   * 9 MB of small records, refused by a server that says by {@code never()} that it can never give
+   * it, whatever its words: given up in words.
+   */
+  @Test
+  void neverRoomToReadSaidByTheServerIsGivenUpAtTheOtherSide() throws Exception {
+    saysNever = true;
+    withPairing(null, (out, engine) -> {
+      out.deliver(out.message(smallRecords(9 << 20, 1)));
+      await(() -> out.errors().size() == 1, WITHIN, "given up in words: " + out.errors());
+      assertThat(out.errors().getFirst().what()).startsWith(Never.TOO_LARGE + "Its JSON would"
+          + " need about ").endsWith(" of working memory to read, more than this server can ever"
+          + " give. Send less JSON in one message, or put large data in an attachment");
+      assertThat(asked).as("counted before it was read").hasSize(1);
       assertThat(engine.emitted).isEmpty();
       assertThat(heldNow.get()).isZero();
       Thread.sleep(1000);
@@ -484,6 +515,22 @@ class CountedBeforeReadTest {
     Field current = com.modcron.nodes.bridge.side.Side.class.getDeclaredField("current");
     current.setAccessible(true);
     return (Session) current.get(TwoServers.side(alphaNow, "to-beta"));
+  }
+
+  /**
+   * A message's attachments are reserved in working memory as their sizes arrive, before their
+   * chunks: the reservation is their size, apart from what the message's JSON is counted at.
+   */
+  @Test
+  void theAttachmentsAreReservedAtTheirSizeAsTheyArrive() throws Exception {
+    withPairing(null, (out, engine) -> {
+      byte[] file = new byte[300_000];
+      out.deliver(out.message(json("{\"n\": 1}")).withAttachment("f.bin",
+          "application/octet-stream", file));
+      await(() -> engine.emitted.size() == 1, WITHIN, "taken: " + out.errors());
+      assertThat(asked).as("the attachment's size reserved").contains(300_000L);
+      assertThat(out.errors()).isEmpty();
+    });
   }
 
   /**

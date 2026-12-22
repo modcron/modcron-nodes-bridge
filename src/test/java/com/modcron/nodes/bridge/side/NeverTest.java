@@ -2,8 +2,10 @@
 package com.modcron.nodes.bridge.side;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.modcron.node.Overloaded;
+import com.modcron.nodes.bridge.standin.OlderServer;
 import com.modcron.nodes.bridge.standin.SayingNever;
 import org.junit.jupiter.api.Test;
 
@@ -16,6 +18,7 @@ class NeverTest {
 
   @Test
   void anOlderServerSaysItInItsWords() {
+    assumeTrue(OlderServer.refusalSaysNeverOnlyInWords(), "an older server's refusal");
     assertThat(Never.said(new Overloaded(NEVER_WORDS))).isTrue();
     assertThat(Never.said(new Overloaded(NEVER_WORDS, NEVER_WORDS, "Lower it."))).isTrue();
     assertThat(Never.said(new Overloaded(NOT_NOW_WORDS))).isFalse();

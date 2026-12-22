@@ -3,6 +3,7 @@ package com.modcron.nodes.bridge;
 
 import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
@@ -25,6 +26,7 @@ import com.modcron.nodes.bridge.side.Attached;
 import com.modcron.nodes.bridge.side.ArrivalDetails;
 import com.modcron.nodes.bridge.side.NotTaken;
 import com.modcron.nodes.bridge.side.Taker;
+import com.modcron.nodes.bridge.standin.OlderServer;
 import com.modcron.nodes.bridge.standin.SayingNever;
 import com.modcron.nodes.bridge.standin.StandInMessage;
 import java.nio.file.Path;
@@ -143,6 +145,7 @@ class AckWordsTest {
 
   @Test
   void neverInTheServersWords() {
+    assumeTrue(OlderServer.refusalSaysNeverOnlyInWords(), "an older server's refusal");
     thrown = new Overloaded(ENGINE + ": more than this server can ever give one node");
     toldInOwnWords(Frame.Result.TOO_LARGE,
         "Too large for the flow of 'files': it will never be taken");
