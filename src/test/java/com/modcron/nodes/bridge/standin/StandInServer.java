@@ -1104,8 +1104,10 @@ public final class StandInServer implements AutoCloseable {
           }
         };
       }
+      // after the sender's own time-out, as in a real call: the sender's words come first (the
+      // timer fires 500 ms after the deadline)
       var _ = timers.schedule(() -> answering.error("no answer within the caller's time"),
-          deadline.toNanos(), TimeUnit.NANOSECONDS);
+          deadline.plusMillis(500).toNanos(), TimeUnit.NANOSECONDS);
       return new Reply() {
         @Override
         public void answer(Message answer) {

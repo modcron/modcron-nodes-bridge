@@ -85,11 +85,9 @@ class BridgeTest {
       s.pairAndStart();
       call.send(json("{}"));
       await(() -> call.errors().size() == 1, Duration.ofSeconds(10), "the error");
-      // two 1 s timers race: the call's own, and the stand-in engine's caller timer that
-      // answers for a Bridge In that never does; either one says it in words
-      assertThat(call.errors().getFirst().what()).matches(
-          "taken by alpha, but no answer within 1 s \\(is Bridge In's reply connected\\?\\)"
-              + "|alpha: no answer within the caller's time");
+      // the call's own 1 s time-out comes before the stand-in engine's caller timer
+      assertThat(call.errors().getFirst().what()).isEqualTo(
+          "taken by alpha, but no answer within 1 s (is Bridge In's reply connected?)");
     }
   }
 
