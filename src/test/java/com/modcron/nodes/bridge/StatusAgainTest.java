@@ -170,6 +170,9 @@ class StatusAgainTest {
 
         watcher.busy.set(false);
         await(() -> !watcher.taken.isEmpty(), WITHIN, "taken once the server has room");
+        // said after the node took it
+        await(() -> engine.infos.stream().anyMatch(i -> i.contains("took the state")), WITHIN,
+            "the take said");
         Thread.sleep(1500);
         // the latest only, once: no state from before, nothing again after
         assertThat(watcher.taken).containsExactly("up");
@@ -208,6 +211,9 @@ class StatusAgainTest {
 
         watcher.busy.set(false);
         await(() -> !watcher.taken.isEmpty(), WITHIN, "taken once the server has room");
+        // said after the node took it
+        await(() -> engine.infos.stream().anyMatch(i -> i.contains("took the state")), WITHIN,
+            "the take said");
         Thread.sleep(1500);
         assertThat(watcher.taken).containsExactly("up");
         assertThat(engine.infos).containsOnlyOnce("Bridge Status 'investor-site status' took the"
@@ -228,6 +234,23 @@ class StatusAgainTest {
       }
     }
     return downs;
+  }
+
+  /** {@return how many times a state was offered, once no offer came for longer than a tick} */
+  private static int steady(AtomicInteger tries) throws InterruptedException {
+    long end = System.nanoTime() + WITHIN.toNanos();
+    int seen = tries.get();
+    while (true) {
+      Thread.sleep(1500); // longer than the one-second tick that offers a state again
+      int now = tries.get();
+      if (now == seen) {
+        return now;
+      }
+      if (System.nanoTime() > end) {
+        throw new AssertionError("not within " + WITHIN + ": the offers did not stop; " + now + " so far");
+      }
+      seen = now;
+    }
   }
 
   /** {@return how many times the state word changed along the list} */
@@ -253,8 +276,8 @@ class StatusAgainTest {
         await(() -> linkUp(link), WITHIN, "up: " + engine.text);
         await(() -> watcher.tries.get() >= 2, WITHIN, "refused and offered again");
         engine.members.clear();
-        Thread.sleep(1500); // a tick that may already have read the members
-        int after = watcher.tries.get();
+        // a tick that had already read the members may still offer it once
+        int after = steady(watcher.tries);
         Thread.sleep(2500);
         assertThat(watcher.tries.get()).isEqualTo(after);
         assertThat(watcher.taken).isEmpty();
@@ -276,8 +299,7 @@ class StatusAgainTest {
       try {
         await(() -> linkUp(link), WITHIN, "up: " + engine.text);
         await(() -> watcher.tries.get() >= 1, WITHIN, "a state was sent to the watcher");
-        Thread.sleep(1500);
-        int after = watcher.tries.get();
+        int after = steady(watcher.tries);
         Thread.sleep(2500);
         assertThat(watcher.tries.get()).isEqualTo(after);
         assertThat(refusalsSaid(engine)).isEqualTo(after);

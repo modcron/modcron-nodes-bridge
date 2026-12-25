@@ -124,7 +124,10 @@ class BridgeTest {
       s.alpha.stop();
       await(() -> state(s.beta.statuses().getLast().message()).equals("down"),
           Duration.ofSeconds(10), "down");
-      assertThat(s.beta.statusText("to-alpha")).startsWith("alpha offline for");
+      // the line is written after the state is sent to Bridge Status nodes
+      await(() -> String.valueOf(s.beta.statusText("to-alpha")).startsWith("alpha offline for"),
+          Duration.ofSeconds(5), "the line says alpha is offline; it says '"
+              + s.beta.statusText("to-alpha") + "'");
     }
   }
 

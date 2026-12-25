@@ -253,6 +253,9 @@ class PairAgainAndLateBridgeInTest {
       int accepted = s.alpha.accepted();
 
       s.beta.pasteCode("to-alpha", "not-a-code");
+      // read by the side's next look at its settings; then a few looks more: still said once
+      await(() -> s.beta.logLines().stream().anyMatch(l -> l.contains("pasted pairing code")),
+          WITHIN, "the pasted code said in the log");
       Thread.sleep(3500);
       assertThat(s.beta.logLines().stream().filter(l -> l.contains("pasted pairing code")))
           .containsExactly("pairing to-alpha warn: The pasted pairing code cannot be used: This is not a"
@@ -298,7 +301,8 @@ class PairAgainAndLateBridgeInTest {
       // added by a deploy while up: the engine moves the members' generation, nothing else
       s.alpha.in("a-late", new BridgeIn.Config("to-beta", "late", null, null, null),
           (m, r) -> {});
-      Thread.sleep(2500);
+      await(() -> TwoServers.side(s.beta, "to-alpha").lastOffers().takes("late"), WITHIN,
+          "the late Bridge In offered");
 
       toPlain.send(json("{\"n\": 1}"));
       toLate.send(json("{\"n\": 2}"));

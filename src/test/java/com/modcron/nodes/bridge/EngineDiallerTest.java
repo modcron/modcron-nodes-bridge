@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test;
  * nothing.
  */
 class EngineDiallerTest {
-  private static final Duration WAIT = Duration.ofMillis(1500);
+  private static final Duration WAIT = Duration.ofSeconds(3);
 
   /** What happens on the one connection, in order. */
   private final List<String> seen = new CopyOnWriteArrayList<>();
@@ -82,7 +82,7 @@ class EngineDiallerTest {
   }
 
   private static void await(java.util.function.BooleanSupplier done, String what) {
-    TwoServers.await(done, Duration.ofSeconds(5), what);
+    TwoServers.await(done, WAIT.plusSeconds(5), what);
   }
 
   /** A link gone silent: its close ends it for the session at once, not after the wait. */

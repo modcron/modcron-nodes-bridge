@@ -35,7 +35,9 @@ class OwnNameTest {
       assertThat(branch.secretValues()).doesNotContain("modcron");
       await(() -> "Up: modcron".equals(hq.statusText("tb")), Duration.ofSeconds(5),
           "hq says 'Up: modcron', it says '" + hq.statusText("tb") + "'");
-      assertThat(branch.statusText("to-hq")).isEqualTo("Up: modcron");
+      // up is set before the line is written
+      await(() -> "Up: modcron".equals(branch.statusText("to-hq")), Duration.ofSeconds(5),
+          "the branch says 'Up: modcron', it says '" + branch.statusText("to-hq") + "'");
     }
   }
 
