@@ -204,8 +204,7 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
     notifyAll();
   }
 
-  // ---- running ----
-
+  // running
   void start() throws Exception {
     load();
     node.start(host);
@@ -326,8 +325,7 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
     }
   }
 
-  // ---- the inbox on disk: one line per message added, one per message removed ----
-
+  // the inbox on disk: one line per message added, one per message removed
   private synchronized void load() throws IOException {
     inbox.clear();
     seqById.clear();
@@ -415,8 +413,7 @@ public final class StandInNode<C extends Record> implements AutoCloseable {
         Instant.parse(o.get("arrivedAt").asString()), o.get("seq").asLong());
   }
 
-  // ---- the node's host ----
-
+  // the node's host
   /** The host a stand-in node is given; it knows its server, for {@code Pairings}. */
   final class Host implements NodeHost<C>, StandInServer.OnServer {
     final Set<String> inHand = new HashSet<>();

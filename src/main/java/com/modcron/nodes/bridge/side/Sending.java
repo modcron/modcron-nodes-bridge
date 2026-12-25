@@ -195,7 +195,6 @@ final class Sending implements AutoCloseable {
     return items.size();
   }
 
-  /** {@return the bytes on their way now} */
   synchronized long inFlightBytes() {
     return inFlightBytes;
   }
@@ -507,8 +506,7 @@ final class Sending implements AutoCloseable {
     return lanes.computeIfAbsent(name, n -> new Lane(n, firstBusyWait));
   }
 
-  // ---- the sending thread ----
-
+  // the sending thread
   private void sendLoop() {
     while (true) {
       Item item;

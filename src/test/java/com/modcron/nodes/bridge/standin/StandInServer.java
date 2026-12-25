@@ -329,8 +329,7 @@ public final class StandInServer implements AutoCloseable {
     return logLines;
   }
 
-  // ---- the configuration ----
-
+  // the configuration
   /**
    * Sets up a Bridge pairing service.
    *
@@ -617,8 +616,7 @@ public final class StandInServer implements AutoCloseable {
     return "ws://127.0.0.1:" + port + "/bridge/" + path;
   }
 
-  // ---- running ----
-
+  // running
   /**
    * Starts the listener, then the pairings, then the nodes.
    *
@@ -983,8 +981,7 @@ public final class StandInServer implements AutoCloseable {
     }
   }
 
-  // ---- what the engine gives a pairing ----
-
+  // what the engine gives a pairing
   private final class Host implements SideHost {
     private final String pairing;
     private final OwnSecrets secrets;

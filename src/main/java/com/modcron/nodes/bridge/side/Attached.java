@@ -55,12 +55,10 @@ public final class Attached {
     return whole;
   }
 
-  /** {@return its file name} */
   public String name() {
     return name;
   }
 
-  /** {@return its media type} */
   public String contentType() {
     return contentType;
   }

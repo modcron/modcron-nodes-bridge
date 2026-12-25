@@ -303,28 +303,23 @@ public final class Side implements AutoCloseable {
         random);
   }
 
-  /** {@return how this side runs} */
   public Settings settings() {
     return settings;
   }
 
-  /** {@return this server's id} */
   public String serverId() {
     return host.serverId();
   }
 
-  /** {@return this server's name} */
   public String serverName() {
     return host.serverName();
   }
 
-  /** {@return the pairing's name} */
   public String pairingName() {
     return host.pairingName();
   }
 
-  // ---- for Bridge Out and Bridge Call ----
-
+  // for Bridge Out and Bridge Call
   /**
    * Takes a message to send. It is sent once the other side is up and offers its name, and kept
    * until acknowledged; the node keeps it in its inbox and asks {@link #finishedFor} when nudged.
@@ -439,15 +434,13 @@ public final class Side implements AutoCloseable {
     }
   }
 
-  // ---- state ----
-
+  // state
   /** {@return whether connected, both hellos passed} */
   public boolean isUp() {
     Session session = current;
     return session != null && session.isOpen();
   }
 
-  /** {@return the state now} */
   public Status status() {
     return status;
   }
@@ -681,8 +674,7 @@ public final class Side implements AutoCloseable {
     return seconds / 3600 + " h " + seconds % 3600 / 60 + " min";
   }
 
-  // ---- pairing ----
-
+  // pairing
   /** Says once, while the words stay the same, that a pasted code cannot be used. */
   private void cannotUse(String why) {
     if (!why.equals(lastCodeProblem)) {
@@ -873,8 +865,7 @@ public final class Side implements AutoCloseable {
     return keys.isPaired();
   }
 
-  // ---- the connection ----
-
+  // the connection
   private void sendOffers(Session session) {
     List<Frame.Take> takes = host.takers().stream()
         .map(t -> new Frame.Take(t.name(), t.description(), true, t.example()))
@@ -1012,8 +1003,7 @@ public final class Side implements AutoCloseable {
     return true;
   }
 
-  // ---- the other side's offers, kept for when it is offline ----
-
+  // the other side's offers, kept for when it is offline
   private Frame.Offers readOffers(Path file) {
     try {
       return Files.exists(file) ? FrameCodec.mapper().readValue(file.toFile(), Frame.Offers.class)
@@ -1035,7 +1025,6 @@ public final class Side implements AutoCloseable {
     }
   }
 
-  /** {@return what this side last offered} */
   Frame.Offers ownOffers() {
     return ownOffers;
   }
