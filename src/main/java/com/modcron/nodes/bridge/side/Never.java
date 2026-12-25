@@ -16,7 +16,14 @@ import java.lang.invoke.MethodType;
  * it in its words only, {@link #EVER}.
  */
 public final class Never {
-  /** What the engine's refusal says of an ask larger than it can ever give one node. */
+  /**
+   * What the engine's refusal says of an ask larger than it can ever give one node.
+   *
+   * <p>Words of the engine that released plugins read, so an interface: this version reads them on
+   * a server before Node API 0.21, where they are the only sign of "never"; Bridge up to 0.7.0 and
+   * the standard nodes up to 0.18.0 read only them. The engine keeps them until every reader is
+   * released without them. {@code NeverTest} pins them.
+   */
   static final String EVER = "can ever give one node";
 
   /** The start of what the other side is told of a message this server can never take. */
