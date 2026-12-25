@@ -7,4 +7,5 @@ Read first: [GLOSSARY.md](GLOSSARY.md), the protocol in `modcron-bridge-java` (`
 - Use the glossary's words (and Modcron's: node, flow, inbox, service, trigger); add a term in the same change.
 - Build and test: `mvn verify`. Linters at zero warnings; no suppression lists.
 - Tests are reliability and load tests with valid input against your own servers: the stand-in engine's
-  (`src/test/.../standin`) until Node API 0.10 lands, then real ones.
+  (`src/test/.../standin`) for the long, cutting and restarting runs, and `scripts/two-server-proof.py` on two real
+  servers.

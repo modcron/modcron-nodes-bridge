@@ -64,13 +64,13 @@ import org.apache.catalina.startup.Tomcat;
 import org.apache.tomcat.websocket.server.WsSci;
 
 /**
- * A stand-in for one Modcron server and one namespace, for tests, until the engine pieces of Node
- * API 0.10 land: Bridge pairing services run as {@link Side}s with a {@link SideHost} of the
- * agreed shapes (members, {@code newMessage(Incoming)} and a held caller for Bridge In, {@code
- * offerAgain()}, {@code member.emit} for Bridge Status, {@code statusText}, the service's own
- * secrets and a data folder), Bridge Out and Bridge Call run as {@link StandInNode}s with an inbox
- * on disk, and a WebSocket listener takes {@code /bridge/<path>} as the flows listener would. It
- * can be stopped and started again from its files.
+ * A stand-in for one Modcron server and one namespace, for tests: Bridge pairing services run as
+ * {@link Side}s with a {@link SideHost} of the engine's shapes (members, {@code
+ * newMessage(Incoming)} and a held caller for Bridge In, {@code offerAgain()}, {@code
+ * member.emit} for Bridge Status, {@code statusText}, the service's own secrets and a data
+ * folder), Bridge Out and Bridge Call run as {@link StandInNode}s with an inbox on disk, and a
+ * WebSocket listener takes {@code /bridge/<path>} as the flows listener would. It can be stopped
+ * and started again from its files.
  */
 public final class StandInServer implements AutoCloseable {
   /** A host that knows its stand-in server. */

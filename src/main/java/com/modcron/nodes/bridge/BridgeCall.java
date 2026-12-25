@@ -19,7 +19,7 @@ import com.modcron.node.Problem;
 import java.time.Duration;
 import java.util.List;
 
-/** Bridge Out: sends to a name the other side takes; no answer. */
+/** Bridge Call: sends to a name the other side answers, and sends the answer out of 'out'. */
 @NodeType(
     id = "bridge-call",
     name = "Bridge Call",
@@ -38,7 +38,7 @@ import java.util.List;
 public class BridgeCall implements ProcessNode<BridgeCall.Config> {
 
   /**
-   * Bridge Out's configuration.
+   * Bridge Call's configuration.
    *
    * @param pairing the pairing
    * @param to the name on the other side
