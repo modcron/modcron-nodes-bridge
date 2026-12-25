@@ -36,7 +36,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * A message is handed over to the flow as it is, and Bridge In changes nothing in it afterwards: not
  * when the other side is told it was taken, and for a call not when the answer goes back. The
- * engine no longer copies a message at the hand-over ("The message is handed over as it is: do not
+ * engine does not copy a message at the hand-over ("The message is handed over as it is: do not
  * change it, or anything in it, after this call"), so what the flow holds is the very payload, tags
  * and attachments it was handed.
  *
