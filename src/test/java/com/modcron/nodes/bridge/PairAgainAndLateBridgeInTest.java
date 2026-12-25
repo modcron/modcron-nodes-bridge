@@ -108,7 +108,7 @@ class PairAgainAndLateBridgeInTest {
     return alpha;
   }
 
-  /** Point 1: the listening side unpairs, makes a new code, the code is pasted on the link. */
+  /** The listening side unpairs, makes a new code, the code is pasted on the link. */
   @Test
   void aNewCodePastedAfterTheListeningSideUnpairedConnectsWithoutARestart() throws Exception {
     try (StandInServer alpha = listeningAlpha()) {
@@ -136,7 +136,7 @@ class PairAgainAndLateBridgeInTest {
     }
   }
 
-  /** Point 1, the same with a restart of the link after the paste: the way that works today. */
+  /** The same with a restart of the link after the paste: the way that works today. */
   @Test
   void aNewCodePastedAfterAnUnpairConnectsOnceTheLinkIsStartedAgain() throws Exception {
     try (StandInServer alpha = listeningAlpha()) {
@@ -162,7 +162,7 @@ class PairAgainAndLateBridgeInTest {
   }
 
   /**
-   * Point 1 on the stand-in: what was sent while unpaired waits, and goes on the pairing a new
+   * On the stand-in: what was sent while unpaired waits, and goes on the pairing a new
    * pasted code makes, with no restart of the pairing.
    */
   @Test
@@ -215,7 +215,7 @@ class PairAgainAndLateBridgeInTest {
     }
   }
 
-  /** Point 1: the code a pairing started with stays in its settings, and never pairs it again. */
+  /** The code a pairing started with stays in its settings, and never pairs it again. */
   @Test
   void theCodeAPairingStartedWithNeverPairsItAgain() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
@@ -242,7 +242,7 @@ class PairAgainAndLateBridgeInTest {
     }
   }
 
-  /** Point 1: a pasted code that cannot be read is said once, and the pairing stays as it was. */
+  /** A pasted code that cannot be read is said once, and the pairing stays as it was. */
   @Test
   void aPastedCodeThatCannotBeReadIsSaidOnceAndThePairingStays() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
@@ -274,7 +274,7 @@ class PairAgainAndLateBridgeInTest {
     }
   }
 
-  /** Point 1: a new code pasted while paired and up ends the earlier pairing and pairs again. */
+  /** A new code pasted while paired and up ends the earlier pairing and pairs again. */
   @Test
   void aNewCodePastedWhileUpPairsAgain() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
@@ -286,7 +286,7 @@ class PairAgainAndLateBridgeInTest {
     }
   }
 
-  /** Point 2: a Bridge In added on the listening side while the pairing is up. */
+  /** A Bridge In added on the listening side while the pairing is up. */
   @Test
   void aBridgeInAddedWhileUpTakesMessages() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
@@ -319,7 +319,7 @@ class PairAgainAndLateBridgeInTest {
     }
   }
 
-  /** Point 2: a Bridge In removed while up is no longer offered; the others still take. */
+  /** A Bridge In removed while up is no longer offered; the others still take. */
   @Test
   void aBridgeInRemovedWhileUpIsNoLongerOffered() throws Exception {
     try (TwoServers s = new TwoServers(dir)) {
