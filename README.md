@@ -73,7 +73,7 @@ here.
 
 ## What has been proven, and what not yet
 
-**On a stand-in engine** (`mvn verify`, 37 tests, `src/test/.../standin`): two servers bridged over real WebSockets
+**On a stand-in engine** (`mvn verify`, the whole test suite, `src/test/.../standin`): two servers bridged over real WebSockets
 through a proxy cutting at random, each restarted mid-run, 25,000 messages (100,000 with `-Dbridge.messages`): none
 lost, none twice, in order per name; half-open cuts; a full disk on either side (receiving: nothing taken, busy in words, then every message once; sending: goes on, says so); a stop while handing a message on (handed on again, marked, never lost); damaged and cut-off frames and a slow writer (each ending the link in words or holding it back, none lost, none twice); offline under Wait, Drop and Error; the sending server restarted with messages waiting and its pairing starting after its nodes; calls both ways; a 16 MiB
 attachment; an attachment handed to the flow from the memory it is counted in, not copied; a message too large refused in words; a slow receiver and a switched-off Bridge In; a call into a Bridge In with nothing on its reply connector, refused at once; a newer protocol
