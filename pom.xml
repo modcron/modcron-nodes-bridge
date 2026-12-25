@@ -109,7 +109,12 @@
           <!-- full: the Node API's annotation processor writes META-INF/modcron/node-types -->
           <proc>full</proc>
           <compilerArgs>
+            <!-- -Xlint:all includes dangling-doc-comments, and failOnWarning makes every warning fail the
+                 build. With processors at work (Error Prone, the Node API's) javac can miss a doc comment
+                 that stands on nothing: DocCommentsAttachedTest compiles the sources again without them.
+                 -Xdoclint:reference fails the build on a doc link that leads nowhere. -->
             <arg>-Xlint:all,-processing</arg>
+            <arg>-Xdoclint:reference</arg>
             <arg>-XDcompilePolicy=simple</arg>
             <arg>--should-stop=ifError=FLOW</arg>
             <arg>-Xplugin:ErrorProne</arg>
