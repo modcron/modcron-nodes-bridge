@@ -6,6 +6,7 @@ import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.modcron.bridge.protocol.Chunk;
 import com.modcron.bridge.protocol.Frame;
 import com.modcron.bridge.protocol.FrameCodec;
 import com.modcron.bridge.protocol.session.Dialler;
@@ -33,6 +34,7 @@ import com.modcron.nodes.bridge.standin.StandInServer;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -644,6 +646,36 @@ class CountedBeforeReadTest {
       assertThat(alphaSession()).as("the session the chunks were dropped on stayed open")
           .isSameAs(before);
       assertThat(out.errors()).isEmpty();
+    });
+  }
+
+  /**
+   * The first of a message's two attachments does not match its sha256: the message is refused
+   * and its room given back, and the second one's chunks, already on their way, are dropped on the
+   * same session, which stays open for the next message.
+   */
+  @Test
+  void theLaterAttachmentsOfAMessageRefusedForItsFirstAreDroppedOnTheSameSession()
+      throws Exception {
+    withPairing(null, (out, engine) -> {
+      Session before = alphaSession();
+      byte[] file = new byte[1_000];
+      String another = LoadTest.sha256(new byte[] {1});
+      UUID id = UUID.randomUUID();
+      before.send(new Frame.Msg(id, "files", false, null, json("{\"n\": 1}"), Map.of(), 5, "t",
+          List.of(), List.of(
+              new Frame.AttachmentInfo("changed.bin", "application/octet-stream", 1_000, another),
+              new Frame.AttachmentInfo("whole.bin", "application/octet-stream", 1_000,
+                  LoadTest.sha256(file)))));
+      before.send(new Chunk(id, 0, 0, ByteBuffer.wrap(file)));
+      before.send(new Chunk(id, 1, 0, ByteBuffer.wrap(file)));
+      // read in turn: once the next message is in, those chunks were dealt with
+      out.deliver(out.message(json("{\"n\": 2}")));
+      await(() -> engine.emitted.size() == 1, WITHIN, "the next one taken: " + out.errors());
+      assertThat(engine.emitted.getFirst().payload().path("n").asInt()).isEqualTo(2);
+      assertThat(before.closeReason()).as("the session stayed open").isNull();
+      assertThat(alphaSession()).isSameAs(before);
+      await(() -> heldNow.get() == 0, WITHIN, "the room given back");
     });
   }
 

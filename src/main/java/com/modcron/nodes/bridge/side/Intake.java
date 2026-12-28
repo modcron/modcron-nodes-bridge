@@ -356,6 +356,8 @@ final class Intake {
       assembly.currentArray = null;
       if (!Attached.sha256(whole.duplicate()).equals(info.sha256())) {
         inflow.assemblies.remove(chunk.messageId());
+        // the chunks of its later attachments are still coming: dropped, not out of order
+        inflow.skipping.add(chunk.messageId());
         release(chunk.messageId());
         send(session, new Ack(chunk.messageId(), Result.REFUSED,
             "the attachment " + info.name() + " does not match its sha256"));
