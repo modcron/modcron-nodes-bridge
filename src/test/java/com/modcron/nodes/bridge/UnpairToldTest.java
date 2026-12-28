@@ -136,7 +136,10 @@ class UnpairToldTest {
       hq.side("tb").unpair();
       assertThat(hq.secretNames("tb")).doesNotContain("other-key", "own-key");
       assertThat(hq.statusText("tb")).isEqualTo(HERE);
-      Thread.sleep(500);
+      // with no connection left, and none made, nothing more can reach the branch
+      await(() -> hq.openConnections("tb") == 0, Duration.ofSeconds(5),
+          "hq has no connection open; it has " + hq.openConnections("tb"));
+      assertThat(hq.accepted()).isEqualTo(knocks);
       assertThat(branch.statusText("th")).isEqualTo(TOLD);
       assertThat(branch.logLines().stream().filter(l -> l.contains("unpaired this pairing")))
           .hasSize(1);

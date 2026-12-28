@@ -597,6 +597,15 @@ public final class StandInServer implements AutoCloseable {
   private final java.util.concurrent.atomic.AtomicInteger accepted =
       new java.util.concurrent.atomic.AtomicInteger();
 
+  /**
+   * {@return how many connections a listening pairing has taken that are not closed yet}
+   *
+   * @param pairing its name
+   */
+  public int openConnections(String pairing) {
+    return running.get(pairing).taken().size();
+  }
+
   /** {@return how many WebSocket connections its bridge endpoint has accepted since it started} */
   public int accepted() {
     return accepted.get();
