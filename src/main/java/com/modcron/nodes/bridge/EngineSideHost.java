@@ -278,10 +278,12 @@ final class EngineSideHost implements SideHost {
         .orElseThrow(() -> new NotTaken(Frame.Result.BUSY, name
             + " is being deployed again: it is kept and sent again later"));
     Message message;
+    Attachments.Names names = Attachments.names(
+        arrival.attachments().stream().map(Attached::name).toList(), Set.of());
     try {
       message = view.newMessage(incoming(arrival));
-      for (Attached a : arrival.attachments()) {
-        message = attach(message, a, arrival);
+      for (int i = 0; i < names.each().size(); i++) {
+        message = attach(message, names.each().get(i), arrival.attachments().get(i), arrival);
       }
     } catch (IllegalArgumentException e) {
       logNotTaken(arrival, name, e);
@@ -327,6 +329,10 @@ final class EngineSideHost implements SideHost {
       logNotTaken(arrival, name, e);
       throw new NotTaken(Frame.Result.REFUSED, "Refused by the flow of " + name);
     }
+    // only once taken: one that is sent again later is not said again each time
+    if (names.changed() != null) {
+      view.log().info("Message " + message.id() + " " + names.changed());
+    }
   }
 
   private void logNotTaken(Arrival arrival, String name, Exception e) {
@@ -339,19 +345,20 @@ final class EngineSideHost implements SideHost {
    * it is counted in and the message is counted from then on, never a second copy. Only an
    * attachment with no lease to come from (none arrives so) is copied, its memory reserved first.
    */
-  private Message attach(Message message, Attached a, Arrival arrival) throws NotTaken {
+  private Message attach(Message message, String name, Attached a, Arrival arrival)
+      throws NotTaken {
     MemoryLease lease = arrival.lease();
     byte[] received = a.receivedArray();
     if (received != null && received.length == 0) {
-      return message.withAttachment(a.name(), a.contentType(), received);
+      return message.withAttachment(name, a.contentType(), received);
     }
     if (received != null && lease != null && lease.bytes() >= received.length) {
-      return Attachments.attach(message, lease, a.name(), a.contentType(), received);
+      return Attachments.attach(message, lease, name, a.contentType(), received);
     }
     try (MemoryLease own = view.memory().reserve(a.size())) {
       byte[] bytes = new byte[Math.toIntExact(a.size())];
       a.data().get(bytes);
-      return Attachments.attach(message, own, a.name(), a.contentType(), bytes);
+      return Attachments.attach(message, own, name, a.contentType(), bytes);
     } catch (Overloaded e) {
       long bytes = arrival.attachments().stream().mapToLong(Attached::size).sum();
       if (Never.said(e)) {

@@ -212,15 +212,22 @@ final class Sender {
     if (answered.attachments().isEmpty()) {
       return out;
     }
+    Attachments.Names names = Attachments.names(
+        answered.attachments().stream().map(Attached::name).toList(),
+        request.attachments().keySet());
     try (MemoryLease lease = host.memory().reserve(bytes(answered))) {
-      for (Attached a : answered.attachments()) {
+      for (int i = 0; i < names.each().size(); i++) {
+        Attached a = answered.attachments().get(i);
         byte[] received = a.receivedArray();
         if (received == null) {
           received = new byte[Math.toIntExact(a.size())];
           a.data().get(received);
         }
-        out = Attachments.attach(out, lease, a.name(), a.contentType(), received);
+        out = Attachments.attach(out, lease, names.each().get(i), a.contentType(), received);
       }
+    }
+    if (names.changed() != null) {
+      host.log().info("The answer to message " + request.id() + " " + names.changed());
     }
     return out;
   }

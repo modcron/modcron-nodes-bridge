@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.bridge.standin;
 
+import com.modcron.bridge.Attachment;
 import com.modcron.bridge.Bridge;
+import com.modcron.bridge.BridgeAnswer;
 import com.modcron.bridge.BridgeEvent;
 import com.modcron.bridge.BridgeHandler;
 import com.modcron.bridge.protocol.session.Link;
@@ -96,8 +98,9 @@ public final class TestApp implements AutoCloseable {
      * @return the invite
      */
     @BridgeHandler(name = "create-invite", description = "Makes an invite link for an email address")
-    public Invite createInvite(InviteRequest request) {
-      return new Invite("https://example.com/invite/" + request.email());
+    public Object createInvite(InviteRequest request) {
+      Invite invite = new Invite("https://example.com/invite/" + request.email());
+      return inviteFiles.isEmpty() ? invite : new BridgeAnswer(invite, inviteFiles);
     }
   }
 
@@ -112,6 +115,16 @@ public final class TestApp implements AutoCloseable {
     return accepted.get();
   }
   private volatile Bridge bridge;
+  private volatile List<Attachment> inviteFiles = List.of();
+
+  /**
+   * Has the answer to {@code create-invite} carry these files from now on.
+   *
+   * @param files the files
+   */
+  public void answerInvitesWith(Attachment... files) {
+    inviteFiles = List.of(files);
+  }
   private Tomcat tomcat;
   private int port;
 

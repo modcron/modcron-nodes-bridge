@@ -7,6 +7,7 @@ import com.modcron.node.Hop;
 import com.modcron.node.Message;
 import com.modcron.node.PendingReply;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +22,7 @@ public record StandInMessage(String id, String parentId, String traceId, JsonNod
   /** Copies the collections. */
   public StandInMessage {
     tags = Set.copyOf(tags);
-    attachments = Map.copyOf(attachments);
+    attachments = Collections.unmodifiableMap(new LinkedHashMap<>(attachments));
     history = List.copyOf(history);
   }
 
