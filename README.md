@@ -96,6 +96,9 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **0.7.2:** A message refused because an attachment does not match its sha256 no longer ends the connection when it
+  has a later attachment. Bridge Status's description names all four states. Built on Modcron Bridge for Java 0.3.2
+  and Node API 0.17.0.
 - **0.7.1:** Bridge In now uses less working memory while it counts the JSON of a large message, and works out a
   message's size once instead of twice. The figures it counts are the same as in 0.7.0. A message whose attachments
   the server can never hold is now refused as too large, so the other side gives it up instead of sending it again.
