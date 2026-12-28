@@ -679,6 +679,28 @@ class CountedBeforeReadTest {
     });
   }
 
+  /** A message whose two attachments both match their sha256 is taken whole, on the same session. */
+  @Test
+  void aMessageWithTwoAttachmentsIsTakenWithBothWhole() throws Exception {
+    withPairing(null, (out, engine) -> {
+      Session before = alphaSession();
+      byte[] one = new byte[100_000];
+      one[7] = 1;
+      byte[] two = new byte[150_000];
+      two[7] = 2;
+      out.deliver(out.message(json("{\"n\": 1}"))
+          .withAttachment("one.bin", "application/octet-stream", one)
+          .withAttachment("two.bin", "application/octet-stream", two));
+      await(() -> engine.emitted.size() == 1, WITHIN, "taken: " + out.errors());
+      Map<String, Attachment> taken = engine.emitted.getFirst().attachments();
+      assertThat(taken).containsOnlyKeys("one.bin", "two.bin");
+      assertThat(taken.get("one.bin").checksum()).isEqualTo(LoadTest.sha256(one));
+      assertThat(taken.get("two.bin").checksum()).isEqualTo(LoadTest.sha256(two));
+      assertThat(alphaSession()).isSameAs(before);
+      assertThat(out.errors()).isEmpty();
+    });
+  }
+
   /** One transport message of JSON or less is read without being counted. */
   @Test
   void aSmallMessageIsReadWithoutBeingCounted() throws Exception {
