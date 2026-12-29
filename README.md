@@ -96,6 +96,13 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **0.7.4:** An attachment name from an app or another server is now cleaned before it is put on the message: control
+  characters are removed, an empty name becomes `attachment`, and a name over 255 bytes is cut (a short extension is
+  kept); `/` stays. No message is refused because of a name. A name that only the cleaning makes equal to another one,
+  also to one of a call's attachments in its answer, gets a free name, such as `a (2).png`. The node log says what was
+  changed, in one line for each message. Names in log lines and in words sent to the other side are quoted, have their
+  control characters written out and are at most 80 characters. Built on Modcron Bridge for Java 0.3.2 and Node API
+  0.17.0.
 - **0.7.3:** Two attachments with the same name, sent by an app in one message or in its answer to a call, are now
   both kept: a later one gets a free name, such as `image (2).png`, and the node log says so. Before, only the last one
   was kept and nothing was logged. Built on Modcron Bridge for Java 0.3.2 and Node API 0.17.0.
