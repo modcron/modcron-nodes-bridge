@@ -1,7 +1,7 @@
 # Modcron Bridge nodes
 
-**Beta (0.x):** in the Modcron catalogue, not bundled in the image. Tried server to server; with an app so far
-only against a stand-in (see "On two real servers" and "Not yet tried on real servers" below). Expect changes before 1.0.
+**Beta (0.x):** in the Modcron catalogue and pre-installed in the image. Tried server to server and with an app, each time on
+one machine (see "What has been proven, and what not yet" below). Expect changes before 1.0.
 
 **Requires** a Modcron server with Node API 0.17 or newer (action answers: Make pairing code hands the code back
 only to whoever pressed it, and needs Configure; Unpair needs what changing a credential needs). A server with an
@@ -79,15 +79,27 @@ lost, none twice, in order per name; half-open cuts; a full disk on either side 
 attachment; an attachment handed to the flow from the memory it is counted in, not copied; a message too large refused in words; a slow receiver and a switched-off Bridge In; a call into a Bridge In with nothing on its reply connector, refused at once; a newer protocol
 refused in words; a server bridged to an app on the bridge library.
 
-**On two real servers** (`scripts/two-server-proof.py <server jar> <plugin jar> <work folder>`, only the Server API):
+**On two Modcron servers on one machine** (`scripts/two-server-proof.py <server jar> <plugin jar> <work folder>`, both on
+the loopback address, only the Server API):
 the listening pairing at `/bridge/<path>`; Make pairing code refused to an Operate key and answering a Configure key,
 the code in no log; pairing with the pasted code (keys pinned in the service's own secrets); a send; a call answered
 through Bridge In's reply connector; with the listening server stopped, Error failing at once in words, Drop never
 delivered, and three Wait sends delivered once each after its restart; the receiving server's message history
 showing the hops the message made on the sending server; the connecting server restarted with messages waiting.
 
-**Not yet tried on real servers:** attachments; Bridge Status; Unpair; a pairing with an app; a busy or switched-off Bridge In (backpressure); a call into a Bridge In with nothing on its reply connector; the largest-message and window settings; `wss://` and a
-listener other than the standard one; long runs and cuts.
+**With a Modcron server and an app on one machine** (the app on the bridge library, over `wss://` through a TLS proxy on
+the loopback address; with Bridge plugin releases from 0.5.1 to 0.7.4): pairing; 1,000 messages each way and 20 calls, none
+lost and none twice; attachments of a few megabytes on calls; Bridge Status's up and down lines;
+a message over the largest-message
+setting refused in words; a server with a small memory holding back large calls in words; the Modcron server stopped
+for ten minutes with messages waiting; the app stopped and killed during traffic; the proxy reloaded and restarted
+during traffic; a pairing kept across a plugin update and a restart. Also on one machine: with Bridge plugin 0.6.0, an
+attachment of 100,000,000 bytes from the app, the same bytes on arrival; with Bridge plugin 0.4.0, over `ws://`
+without the proxy, Unpair from either side.
+
+**Not yet tried on real servers:** two separate machines; a slow receiver holding back the sender; a call into a
+Bridge In with nothing on its reply connector; a changed window setting; a listener other than the standard one; runs
+longer than about ten minutes.
 
 ## Later
 

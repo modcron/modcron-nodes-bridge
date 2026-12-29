@@ -47,7 +47,7 @@ with messages handed back and offered again, a WebSocket listener for `/bridge/<
 and restarting runs; the two-server proof judges where it and the engine could differ. Tests only.
 _Avoid_: mock, fake engine
 
-**Two-server proof** — `scripts/two-server-proof.py`: two real servers with the plugin jar, driven only through the
+**Two-server proof** — `scripts/two-server-proof.py`: two Modcron servers on one machine (loopback address) with the plugin jar, driven only through the
 Server API (pairing, send, call, offline under Wait, Drop and Error across a restart); both stopped in every case.
 
 **Pairing code (as kept)** — Made by Make pairing code (a Configure action) and handed to the one who asked alone, as a
