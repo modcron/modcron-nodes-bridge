@@ -360,7 +360,7 @@ final class Intake {
         inflow.skipping.add(chunk.messageId());
         release(chunk.messageId());
         send(session, new Ack(chunk.messageId(), Result.REFUSED,
-            "the attachment " + info.name() + " does not match its sha256"));
+            NotTaken.notItsSha256(info.name())));
         return;
       }
       assembly.done.add(Attached.received(info.name(), info.contentType(), received));

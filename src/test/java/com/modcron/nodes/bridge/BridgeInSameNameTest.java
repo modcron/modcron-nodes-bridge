@@ -6,11 +6,13 @@ import static com.modcron.nodes.bridge.TwoServers.json;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.bridge.Attachment;
+import com.modcron.bridge.BridgeListener;
 import com.modcron.bridge.protocol.session.Dialler;
 import com.modcron.node.HeldCaller;
 import com.modcron.node.Incoming;
 import com.modcron.node.Logger;
 import com.modcron.node.Member;
+import com.modcron.node.MemberGone;
 import com.modcron.node.Members;
 import com.modcron.node.Message;
 import com.modcron.node.NodeMemory;
@@ -24,6 +26,7 @@ import com.modcron.nodes.bridge.standin.BoundedMemory;
 import com.modcron.nodes.bridge.standin.StandInMessage;
 import com.modcron.nodes.bridge.standin.TestApp;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -36,6 +39,7 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
@@ -126,6 +130,94 @@ class BridgeInSameNameTest {
         + " 'image.png': the second is kept as 'image (2).png'");
   }
 
+  @Test
+  void aNameWithANewlineOrOver255BytesIsCleanedAndTheMessageTaken() throws Exception {
+    try (TestApp app = new TestApp(dir.resolve("app"), AppTest.FAST)) {
+      app.start();
+      Engine engine = new Engine(app.pairingCode(
+          URI.create("ws://127.0.0.1:" + app.port() + "/modcron-bridge")));
+      PairingLink link = new PairingLink(Duration.ofMillis(20), Duration.ofMillis(200));
+      link.begin(engine, () -> engine.settings);
+      try {
+        await(() -> app.bridge().status().isUp(), WITHIN, "up: " + engine.text);
+        Path file = Files.writeString(dir.resolve("first.bin"), "first");
+        Path other = Files.writeString(dir.resolve("second.bin"), "second");
+
+        app.bridge().send(new TestApp.Signup("ann@example.com", 1),
+            new Attachment("in\nvoice.png", "image/png", file),
+            new Attachment("x".repeat(296) + ".png", "image/png", other));
+
+        await(() -> !engine.emitted.isEmpty(), WITHIN, "handed to the flow");
+        Message message = engine.emitted.getFirst();
+        String cut = "x".repeat(251) + ".png";
+        assertThat(message.attachments().keySet()).containsExactly("invoice.png", cut);
+        assertThat(text(message, "invoice.png")).isEqualTo("first");
+        assertThat(text(message, cut)).isEqualTo("second");
+        await(() -> !engine.logged.stream().filter(l -> l.startsWith("Message m ")).toList()
+            .isEmpty(), WITHIN, "the log says names were changed");
+        assertThat(engine.logged.stream().filter(l -> l.startsWith("Message m "))).singleElement()
+            .asString().doesNotContain("\n")
+            .startsWith("Message m had 2 attachment names that cannot be used as they are:"
+                + " 'in\\nvoice.png' is kept as 'invoice.png', 'xxx")
+            .contains("…");
+      } finally {
+        link.stop();
+      }
+    }
+  }
+
+  /**
+   * The app keeps its own copy of an attachment until the message is taken. Changed there between
+   * two sends, it no longer matches its sha256, and the words that say so come back to the app.
+   */
+  @Test
+  void theWordsForAnAttachmentThatDoesNotMatchShowItsNameOnOneLine() throws Exception {
+    try (TestApp app = new TestApp(dir.resolve("app"), AppTest.FAST)) {
+      app.start();
+      Engine engine = new Engine(app.pairingCode(
+          URI.create("ws://127.0.0.1:" + app.port() + "/modcron-bridge")));
+      List<String> givenUp = new CopyOnWriteArrayList<>();
+      app.bridge().addListener(new BridgeListener() {
+        @Override public void givenUp(UUID messageId, String name, String words) {
+          givenUp.add(words);
+        }
+      });
+      // busy the first time, so that the app sends the message again from its copy
+      engine.beforeTaking = () -> {
+        engine.beforeTaking = () -> {};
+        changeTheCopies(dir.resolve("app"));
+        throw new MemberGone("deployed again");
+      };
+      PairingLink link = new PairingLink(Duration.ofMillis(20), Duration.ofMillis(200));
+      link.begin(engine, () -> engine.settings);
+      try {
+        await(() -> app.bridge().status().isUp(), WITHIN, "up: " + engine.text);
+        Path file = Files.writeString(dir.resolve("first.bin"), "first");
+
+        app.bridge().send(new TestApp.Signup("ann@example.com", 1),
+            new Attachment("in\nvoice.png", "image/png", file));
+
+        await(() -> !givenUp.isEmpty(), WITHIN, "refused in words");
+        assertThat(givenUp).singleElement().asString().doesNotContain("\n")
+            .contains("the attachment 'in\\nvoice.png' does not match its sha256");
+        assertThat(engine.emitted).isEmpty();
+      } finally {
+        link.stop();
+      }
+    }
+  }
+
+  private static void changeTheCopies(Path appData) {
+    try (Stream<Path> files = Files.walk(appData)) {
+      for (Path copy : files.filter(f -> Files.isRegularFile(f)
+          && f.getParent().endsWith("att")).toList()) {
+        Files.writeString(copy, "other");
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
   private static Attached copied(String content) {
     return new Attached("image.png", "image/png",
         ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8)));
@@ -149,6 +241,7 @@ class BridgeInSameNameTest {
     final NodeMemory memory = new BoundedMemory(64L << 20);
     final BridgePairing settings;
     volatile String text;
+    volatile Runnable beforeTaking = () -> {};
 
     Engine(String code) {
       settings = new BridgePairing(ServiceRole.CONNECT, null, null, null, code, null, 64, 4);
@@ -162,7 +255,7 @@ class BridgeInSameNameTest {
     @Override public Members members() {
       return new Members() {
         @Override public long generation() { return 0; }
-        @Override public List<Member> all() { return List.of(new SignupIn(emitted)); }
+        @Override public List<Member> all() { return List.of(new SignupIn(Engine.this)); }
       };
     }
     @Override public Logger log() {
@@ -202,7 +295,7 @@ class BridgeInSameNameTest {
   }
 
   /** A Bridge In member named 'signup' whose flow takes what it is handed. */
-  private record SignupIn(List<Message> emitted) implements Member {
+  private record SignupIn(Engine engine) implements Member {
     @Override public String nodeId() { return "in1"; }
     @Override public String name() { return "signups"; }
     @Override public String namespaceId() { return "ns"; }
@@ -211,6 +304,9 @@ class BridgeInSameNameTest {
     @Override public boolean enabled() { return true; }
     @Override public JsonNode shown() { return json("{\"name\": \"signup\"}"); }
     @Override public void serve(JsonNode request, Duration deadline, HeldCaller caller) {}
-    @Override public void emit(Message message) { emitted.add(message); }
+    @Override public void emit(Message message) {
+      engine.beforeTaking.run();
+      engine.emitted.add(message);
+    }
   }
 }

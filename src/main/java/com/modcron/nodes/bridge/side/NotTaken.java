@@ -48,4 +48,14 @@ public final class NotTaken extends Exception {
     return "No room now for its attachments (" + Sizes.mb(bytes) + "): it is kept and sent again"
         + " later";
   }
+
+  /**
+   * {@return what the other side is told when an attachment's bytes are not the ones its message
+   * said would come}
+   *
+   * @param name the attachment's name, as the other side sent it
+   */
+  static String notItsSha256(String name) {
+    return "the attachment " + NameInWords.of(name) + " does not match its sha256";
+  }
 }

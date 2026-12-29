@@ -84,6 +84,44 @@ class AnswerSameNameTest {
     assertThat(text(message, "image (3).png")).isEqualTo("second");
   }
 
+  @Test
+  void aNameWithANewlineOrOver255BytesInTheAnswerIsCleanedAndTheAnswerTaken() throws Exception {
+    Path file = Files.writeString(dir.resolve("first.bin"), "first");
+    Path other = Files.writeString(dir.resolve("second.bin"), "second");
+    app.answerInvitesWith(new Attachment("in\nvoice.png", "image/png", file),
+        new Attachment("x".repeat(296) + ".png", "image/png", other));
+
+    invites.send(json("{\"email\": \"ann@example.com\"}"));
+
+    await(() -> invites.out().size() == 1, WITHIN, "the call was answered");
+    Message message = invites.out().getFirst().message();
+    String cut = "x".repeat(251) + ".png";
+    assertThat(message.attachments().keySet()).containsExactly("invoice.png", cut);
+    assertThat(text(message, "invoice.png")).isEqualTo("first");
+    assertThat(text(message, cut)).isEqualTo("second");
+    assertThat(server.logLines().stream().filter(l -> l.contains("The answer to message")))
+        .singleElement().asString().doesNotContain("\n")
+        .contains(" had 2 attachment names that cannot be used as they are:"
+            + " 'in\\nvoice.png' is kept as 'invoice.png', 'xxx")
+        .contains("…");
+  }
+
+  @Test
+  void aCleanedNameInTheAnswerDoesNotReplaceAnAttachmentOfTheCall() throws Exception {
+    Path file = Files.writeString(dir.resolve("answered.bin"), "answered");
+    app.answerInvitesWith(new Attachment("in\nvoice.png", "image/png", file));
+
+    invites.deliver(invites.message(json("{\"email\": \"ann@example.com\"}"))
+        .withAttachment("invoice.png", "image/png", "asked".getBytes(StandardCharsets.UTF_8)));
+
+    await(() -> invites.out().size() == 1, WITHIN, "the call was answered");
+    Message message = invites.out().getFirst().message();
+    assertThat(message.attachments().keySet())
+        .containsExactly("invoice.png", "invoice (2).png");
+    assertThat(text(message, "invoice.png")).isEqualTo("asked");
+    assertThat(text(message, "invoice (2).png")).isEqualTo("answered");
+  }
+
   private static void assertBoth(Message message) {
     assertThat(message.attachments().keySet()).containsExactly("image.png", "image (2).png");
     assertThat(text(message, "image.png")).isEqualTo("first");
