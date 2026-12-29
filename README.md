@@ -96,6 +96,9 @@ listener other than the standard one; long runs and cuts.
 
 ## Changes
 
+- **0.7.3:** Two attachments with the same name, sent by an app in one message or in its answer to a call, are now
+  both kept: a later one gets a free name, such as `image (2).png`, and the node log says so. Before, only the last one
+  was kept and nothing was logged. Built on Modcron Bridge for Java 0.3.2 and Node API 0.17.0.
 - **0.7.2:** A message refused because an attachment does not match its sha256 no longer ends the connection when it
   has a later attachment. Bridge Status's description names all four states. Built on Modcron Bridge for Java 0.3.2
   and Node API 0.17.0.
