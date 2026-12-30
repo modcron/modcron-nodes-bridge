@@ -31,6 +31,8 @@ class EngineDiallerTest {
 
   /** What happens on the one connection, in order. */
   private final List<String> seen = new CopyOnWriteArrayList<>();
+  /** The code and words of each close that gave them. */
+  private final List<String> closedWith = new CopyOnWriteArrayList<>();
   private volatile WebSocketHandler handler;
   private final Connection connection = new Connection();
 
@@ -46,7 +48,10 @@ class EngineDiallerTest {
       return true;
     }
     @Override public void close() { seen.add("socket closed"); }
-    @Override public void close(int code, String reason) { seen.add("socket closed"); }
+    @Override public void close(int code, String reason) {
+      closedWith.add(code + " " + reason);
+      seen.add("socket closed");
+    }
   }
 
   private final WebSocketSource sockets = new WebSocketSource() {
@@ -129,5 +134,18 @@ class EngineDiallerTest {
     await(() -> seen.contains("socket closed"), "closed after the other side's close");
     assertThat(seen).containsExactly("received before", "ended replaced by a newer connection",
         "socket closed");
+  }
+
+  /** The protocol sends binary messages only. */
+  @Test
+  void aTextMessageClosesTheConnectionInWordsAndNothingReachesTheSession() throws Exception {
+    open();
+    handler.text(connection, "hello");
+    assertThat(closedWith).containsExactly("1000 a bridge carries binary messages only");
+    assertThat(seen).containsExactly("socket closed");
+    // the engine then tells of the close: the session ends with the same words
+    handler.closed(connection, 1000, "a bridge carries binary messages only");
+    assertThat(seen).containsExactly("socket closed",
+        "ended a bridge carries binary messages only");
   }
 }
