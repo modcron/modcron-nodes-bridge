@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -33,6 +34,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 class CutsTest {
   static final Timing FAST = new Timing(Duration.ofMillis(200), Duration.ofMillis(800));
   static final int EVENTS = 600;
+  /** How many more calls the other sides take before the next cut. */
+  static final int CALLS_PER_CUT = 40;
+  /** Only a ceiling for a loaded machine: a call that no cut touches is answered long before. */
+  static final Duration CALL_CEILING = Duration.ofSeconds(30);
 
   @TempDir Path dir;
 
@@ -97,18 +102,28 @@ class CutsTest {
           (m, reply) -> reply.answer(m.withPayload(json("{\"n\": " + m.payload().get("n").asInt()
               + ", \"r\": " + 3 * m.payload().get("n").asInt() + "}"))));
       StandInNode<?> doubling = s.beta.call("b-call", new BridgeCall.Config("to-alpha", "double",
-          "wait", null, Duration.ofSeconds(4)));
+          "wait", null, CALL_CEILING));
       StandInNode<?> tripling = s.alpha.call("a-call", new BridgeCall.Config("to-beta", "triple",
-          "wait", null, Duration.ofSeconds(4)));
+          "wait", null, CALL_CEILING));
       s.pairAndStart(true);
 
       AtomicBoolean done = new AtomicBoolean();
+      AtomicInteger cuts = new AtomicInteger();
       Random random = new Random(7);
       Thread cutter = Thread.ofVirtual().start(() -> {
+        int next = CALLS_PER_CUT;
         while (!done.get()) {
-          ReliabilityTest.sleep(150 + random.nextInt(250));
+          // counted, not timed: a cut only after calls got through since the one before, so a
+          // slow machine is never cut faster than it can connect
+          if (s.alpha.arrived().size() + s.beta.arrived().size() < next) {
+            ReliabilityTest.sleep(10);
+            continue;
+          }
+          ReliabilityTest.sleep(random.nextInt(50));
           s.proxy.cut(List.of(CutProxy.Seen.BOTH, CutProxy.Seen.CONNECTING_ONLY,
               CutProxy.Seen.LISTENING_ONLY).get(random.nextInt(3)));
+          cuts.incrementAndGet();
+          next = s.alpha.arrived().size() + s.beta.arrived().size() + CALLS_PER_CUT;
         }
       });
       try {
@@ -119,12 +134,13 @@ class CutsTest {
         }
         await(() -> doubling.out().size() + doubling.errors().size() >= calls
             && tripling.out().size() + tripling.errors().size() >= calls,
-            Duration.ofSeconds(60), "every call answered or failed");
+            CALL_CEILING.multipliedBy(4), "every call answered or failed");
       } finally {
         done.set(true);
         cutter.join();
       }
       ReliabilityTest.sleep(1000);
+      assertThat(cuts.get()).as("cut while calls ran").isGreaterThanOrEqualTo(5);
       check(doubling, s.alpha, calls, 2);
       check(tripling, s.beta, calls, 3);
     }
@@ -218,7 +234,7 @@ class CutsTest {
     for (StandInNode.Out error : caller.errors()) {
       int n = error.message().payload().get("n").asInt();
       assertThat(error.what()).as("in words").matches(
-          "no answer within 4 s: .*|taken by .*, but no answer within 4 s \\(is Bridge In's reply"
+          "no answer within 30 s: .*|taken by .*, but no answer within 30 s \\(is Bridge In's reply"
               + " connected\\?\\)");
       assertThat(failed.add(n) && !answered.contains(n)).as("one outcome: " + n).isTrue();
     }
