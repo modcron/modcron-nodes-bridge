@@ -39,6 +39,8 @@ public final class PairingKeys implements Pairing {
   private final Clock clock;
   private final SecureRandom random;
   private final PairingCode pasted;
+  /** Whether the pasted code is a new one that had already expired when it was read. */
+  private boolean expired;
   /**
    * This side's own name, read when the words of a refused code name the side that made it (always
    * this side). Never kept as a secret: the engine blanks every secret value wherever it appears,
@@ -89,7 +91,13 @@ public final class PairingKeys implements Pairing {
             + ". Paste it again, whole.");
       }
       String mark = hash(pastedCode.strip());
-      if (!mark.equals(secrets.get(PASTED).orElse(null))) {
+      if (mark.equals(secrets.get(PASTED).orElse(null))) {
+        return; // the code taken before: however old, it changes nothing
+      }
+      if (this.pasted.isExpired(clock.instant())) {
+        // known here, from the code's own time: it cannot pair, so it does not end a pairing
+        expired = true;
+      } else {
         // a new code: it ends the earlier pairing
         newKeys();
         secrets.delete(OTHER_KEY);
@@ -103,6 +111,24 @@ public final class PairingKeys implements Pairing {
   /** {@return the code pasted into the settings, or null} */
   public PairingCode pasted() {
     return pasted;
+  }
+
+  /**
+   * {@return why the pasted code cannot pair, known without asking the other side: it is a new code
+   * and it has expired; empty otherwise (only the maker knows whether a code was used)}
+   */
+  public Optional<String> refusedPaste() {
+    if (!expired) {
+      return Optional.empty();
+    }
+    String maker = pasted.name();
+    return Optional.of(PairingWords.usedOrExpired(
+        maker.isBlank() ? "the side that made it" : maker));
+  }
+
+  /** {@return whether there is neither a pinned key nor an open code to pair with} */
+  boolean holdsNothing() {
+    return !isPaired() && openCode().isEmpty();
   }
 
   /** {@return whether the other side's key is pinned} */
@@ -257,7 +283,7 @@ public final class PairingKeys implements Pairing {
       return open.get().isExpired(clock.instant()) ? new Verdict.Ask() : new Verdict.Make();
     }
     // after an unpairing the code pasted earlier is spent: pairing again needs a new one
-    if (pasted != null && unpaired().isEmpty()) {
+    if (pasted != null && !expired && unpaired().isEmpty()) {
       if (!pasted.fingerprint().equals(Fingerprint.of(otherStaticKey))) {
         return new Verdict.Refuse("the other side's key does not match the pairing code: was the"
             + " code pasted for another side?");

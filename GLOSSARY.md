@@ -17,13 +17,13 @@ other side's pinned key and the last offers it gave. Nodes pick it by name.
 _Avoid_: connection (in prose), link
 
 **Unpaired (pairing)** — **Unpaired** is the bridge library's word for a side that holds no pairing. A Bridge pairing is
-unpaired, not failed, in two cases; its state word is "unpaired" in both. A connecting pairing with neither an address
+unpaired, not failed, in three cases; its state word is "unpaired" in both. A connecting pairing with neither an address
 nor a pairing code yet says "Not paired yet: paste a pairing code on this service, or make one here", and connects on
 its own, within a few seconds, when a code or address is set; no reset or new deploy. A pairing unpaired here, or by the
 other side (it tells this side while the two are connected), says who unpaired it ("'investor-site' unpaired this
 pairing: make a new pairing code to pair again"), also after a restart; a connecting one stops dialling until a new code
 is made on it or pasted into it (a pasted code pairs again within seconds, with no restart), and messages waiting in
-its nodes' inboxes stay for the next pairing. A paired side whose other side is away is down, not unpaired.
+its nodes' inboxes stay for the next pairing. A pairing with no other side and no open code of its own, into which a new code is pasted that has already expired, says so ("This pairing code was already used or has expired…") until another code is pasted or made; a connecting one does not dial meanwhile. A paired side whose other side is away is down, not unpaired.
 _Avoid_: waiting, down, failed (for a pairing only missing its code, or whose keys are gone)
 
 **When offline** — The setting on Bridge Out and Bridge Call for a message to a side that is not connected: **Wait**

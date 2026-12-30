@@ -230,7 +230,13 @@ public final class Side implements AutoCloseable {
    */
   public void start() {
     Optional<PairingKeys.Unpaired> unpaired = keys.unpaired();
-    if (unpaired.isPresent()) {
+    Optional<String> refused = keys.refusedPaste();
+    refused.ifPresent(this::cannotUse);
+    if (refused.isPresent() && keys.holdsNothing()) {
+      // nothing to pair with: said at once, and a connecting side does not dial
+      status = new Status(host.pairingName(), Status.State.UNPAIRED, null, clock.instant(),
+          refused.get());
+    } else if (unpaired.isPresent()) {
       // unpaired before this start: still said, and a connecting side does not dial
       status = new Status(host.pairingName(), Status.State.UNPAIRED, null, unpaired.get().at(),
           unpairedWords(unpaired.get().by()));
@@ -653,7 +659,7 @@ public final class Side implements AutoCloseable {
       case UP -> "Up: " + now.otherSide().name() + (waiting > 0 ? ", " + waiting + " waiting" : "");
       case STARTING -> settings.role() == Role.LISTEN && !keys.isPaired()
           ? "Waiting for the other side to pair" : "Starting";
-      case UNPAIRED -> now.reason();
+      case UNPAIRED -> PairingWords.brief(now.reason());
       case DOWN -> now.reason() != null && !PairingWords.brief(now.reason()).equals(now.reason())
           ? PairingWords.brief(now.reason())
           : (now.otherSide() == null ? "The other side" : now.otherSide().name())
@@ -722,6 +728,8 @@ public final class Side implements AutoCloseable {
     if (now == null || now.equals(keysCode)) {
       return;
     }
+    boolean refusedHere = false;
+    String nothingLeft = null;
     synchronized (this) {
       if (closed || now.equals(keysCode)) {
         return;
@@ -743,12 +751,32 @@ public final class Side implements AutoCloseable {
         return;
       }
       lastCodeProblem = null;
-      keys = next;
-      keysCode = now;
-      host.log().info("A new pairing code was pasted: pairing again with "
-          + (next.pasted().name() == null ? "the side that made it" : "'" + next.pasted().name()
-              + "'") + ".");
-      stopDialling();
+      Optional<String> refused = next.refusedPaste();
+      if (refused.isPresent()) {
+        refusedHere = true;
+        keysCode = now;
+        cannotUse(refused.get());
+        if (keys.holdsNothing()) {
+          keys = next;
+          stopDialling();
+          nothingLeft = refused.get();
+        }
+      } else {
+        keys = next;
+        keysCode = now;
+        host.log().info("A new pairing code was pasted: pairing again with "
+            + (next.pasted().name() == null ? "the side that made it" : "'" + next.pasted().name()
+                + "'") + ".");
+        stopDialling();
+      }
+    }
+    if (refusedHere) {
+      // no new pairing: an earlier one goes on as it was
+      if (nothingLeft != null) {
+        changed(new Status(host.pairingName(), Status.State.UNPAIRED, null, clock.instant(),
+            nothingLeft));
+      }
+      return;
     }
     try {
       Session session = current;
@@ -968,6 +996,10 @@ public final class Side implements AutoCloseable {
           : before.otherSide();
       if (before.state() == Status.State.UP || before.reason() == null
           || !before.reason().equals(reason)) {
+        if (reason != null && !PairingWords.brief(reason).equals(reason)) {
+          // the pairing code was refused: only the other side could know
+          host.log().warn(reason);
+        }
         changed(new Status(host.pairingName(), Status.State.DOWN, other,
             before.state() == Status.State.DOWN ? before.since() : clock.instant(), reason));
       }

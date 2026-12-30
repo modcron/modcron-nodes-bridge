@@ -39,7 +39,12 @@ nodes' inboxes stay for the next pairing.
 Every Bridge node's status line says its pairing's state: "Up: investor-site", "investor-site offline for 4 min, 120
 waiting", or the words of a refusal (another protocol version, a key not paired). A pairing code that was already used or has
 expired is said so, on the side that pasted it: "Pairing code already used or expired: make a new one on 'investor-site'
-and paste it again". It is one status, not one per retry.
+and paste it again". It is one status, not one per retry, and the node log says it too.
+
+When the code's own time shows it has expired, this is said as soon as the code is pasted, without asking the other side,
+and an earlier pairing is left as it was. Whether a code was already used only the other side knows: the code is taken,
+and its refusal at the first connection is what the status and the node log say. Saving the code itself is always
+accepted; read the status line of the pairing after pasting.
 
 ## Delivery
 
