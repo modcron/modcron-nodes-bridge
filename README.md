@@ -116,11 +116,11 @@ longer than about ten minutes.
 - **0.7.5:** A new pairing code that has already expired is now refused as soon as it is pasted, and an earlier
   pairing goes on as it was, also after a restart. Before, pasting such a code could end a working pairing. The words
   give the code's expiry and this server's time, so a wrong server clock can be seen. With no earlier pairing and no
-  open code, the pairing says that it is unpaired, and why. When the other side refuses a code as already used or
+  open code, the pairing says that it is unpaired, and why. When the other end refuses a code as already used or
   expired, the node log now says so too. When a newer connection replaces an open one, Bridge Status now says down,
   with the reason "replaced by a newer connection", and then up; before, it said up twice. An Unpair made while a
-  connection is opening now reaches the other side, and that connection is never up. Built on Modcron Bridge for Java
-  0.3.2 and Node API 0.17.0.
+  connection is opening now reaches the other end, and that connection does not come up. Built on Modcron Bridge for
+  Java 0.3.2 and Node API 0.17.0.
 - **0.7.4:** An attachment name from an app or another server is now cleaned before it is put on the message: control
   characters are removed, an empty name becomes `attachment`, and a name over 255 bytes is cut (a short extension is
   kept); `/` stays. No message is refused because of a name. A name that only the cleaning makes equal to another one,
