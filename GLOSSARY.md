@@ -17,7 +17,7 @@ other side's pinned key and the last offers it gave. Nodes pick it by name.
 _Avoid_: connection (in prose), link
 
 **Unpaired (pairing)** — **Unpaired** is the bridge library's word for a side that holds no pairing. A Bridge pairing is
-unpaired, not failed, in three cases; its state word is "unpaired" in both. A connecting pairing with neither an address
+unpaired, not failed, in three cases; its state word is "unpaired" in all three. A connecting pairing with neither an address
 nor a pairing code yet says "Not paired yet: paste a pairing code on this service, or make one here", and connects on
 its own, within a few seconds, when a code or address is set; no reset or new deploy. A pairing unpaired here, or by the
 other side (it tells this side while the two are connected), says who unpaired it ("'investor-site' unpaired this
