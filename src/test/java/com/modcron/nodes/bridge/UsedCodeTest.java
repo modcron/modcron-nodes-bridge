@@ -120,7 +120,8 @@ class UsedCodeTest {
       server.start();
       server.clock().advance(Duration.ofMinutes(11));
       server.pasteCode("app", code);
-      await(() -> String.valueOf(server.statusText("app")).matches(EXPIRED_BRIEF), Duration.ofSeconds(20),
+      await(() -> String.valueOf(server.statusText("app")).matches(EXPIRED_BRIEF),
+          Duration.ofSeconds(20),
           "the expired code is said: " + server.statusText("app"));
       assertThat(server.logLines()).anyMatch(line -> line.matches(".*" + EXPIRED + ".*"));
       assertThat(TwoServers.up(server, "app")).isFalse();
