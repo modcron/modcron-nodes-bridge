@@ -51,6 +51,10 @@ public final class PairingKeys implements Pairing {
    * and a server's own name appears everywhere.
    */
   private final java.util.function.Supplier<String> ownName;
+  /** Held while what is pinned is written, so that a late write cannot undo an Unpair. */
+  private final Object pins;
+  /** The mark of the pasted code these keys took, or null. */
+  private String pastedMark;
   private X25519KeyPair cachedKeys;
   private String cachedFrom;
 
@@ -81,6 +85,17 @@ public final class PairingKeys implements Pairing {
    */
   public PairingKeys(OwnSecrets secrets, String pastedCode, Clock clock, SecureRandom random,
       java.util.function.Supplier<String> ownName) throws NodeError {
+    this(secrets, pastedCode, clock, random, ownName, new Object());
+  }
+
+  /**
+   * As above, for the keys a pairing makes one after another over the same secrets.
+   *
+   * @param pins the pairing's lock for writing what is pinned, the same for each of its keys
+   */
+  PairingKeys(OwnSecrets secrets, String pastedCode, Clock clock, SecureRandom random,
+      java.util.function.Supplier<String> ownName, Object pins) throws NodeError {
+    this.pins = pins;
     this.ownName = ownName;
     this.secrets = secrets;
     this.clock = clock;
@@ -95,6 +110,7 @@ public final class PairingKeys implements Pairing {
             + ". Paste it again, whole.");
       }
       String mark = hash(pastedCode.strip());
+      this.pastedMark = mark;
       if (mark.equals(secrets.get(PASTED).orElse(null))) {
         return; // the code taken before: however old, it changes nothing
       }
@@ -177,6 +193,12 @@ public final class PairingKeys implements Pairing {
    * @throws NodeError if the secrets cannot be written
    */
   public PairingCode make(URI address, String name) throws NodeError {
+    synchronized (pins) {
+      return makeNew(address, name);
+    }
+  }
+
+  private PairingCode makeNew(URI address, String name) throws NodeError {
     X25519KeyPair keys = newKeys();
     secrets.delete(OTHER_KEY);
     secrets.delete(UNPAIRED);
@@ -202,7 +224,9 @@ public final class PairingKeys implements Pairing {
    * @throws NodeError if the secrets cannot be written
    */
   public void noteUnpairedHere() throws NodeError {
-    secrets.put(UNPAIRED, new Unpaired(null, clock.instant()).kept());
+    synchronized (pins) {
+      secrets.put(UNPAIRED, new Unpaired(null, clock.instant()).kept());
+    }
   }
 
   /**
@@ -254,13 +278,15 @@ public final class PairingKeys implements Pairing {
   }
 
   private void forget(String by) throws NodeError {
-    secrets.put(UNPAIRED, new Unpaired(by, clock.instant()).kept());
-    secrets.delete(OWN_KEY);
-    secrets.delete(OTHER_KEY);
-    secrets.delete(OPEN_CODE);
-    synchronized (this) {
-      cachedKeys = null;
-      cachedFrom = null;
+    synchronized (pins) {
+      secrets.put(UNPAIRED, new Unpaired(by, clock.instant()).kept());
+      secrets.delete(OWN_KEY);
+      secrets.delete(OTHER_KEY);
+      secrets.delete(OPEN_CODE);
+      synchronized (this) {
+        cachedKeys = null;
+        cachedFrom = null;
+      }
     }
   }
 
@@ -342,6 +368,12 @@ public final class PairingKeys implements Pairing {
 
   @Override
   public String acceptToken(byte[] otherStaticKey, Hello otherHello) {
+    synchronized (pins) {
+      return accept(otherStaticKey, otherHello);
+    }
+  }
+
+  private String accept(byte[] otherStaticKey, Hello otherHello) {
     Optional<OpenCode> open = openCode();
     if (open.isEmpty() || !open.get().tokenMatches(otherHello.token())) {
       return refuseUnknown(otherStaticKey, otherHello);
@@ -380,11 +412,26 @@ public final class PairingKeys implements Pairing {
 
   @Override
   public void paired(byte[] otherStaticKey, Hello otherHello) {
-    try {
-      secrets.put(OTHER_KEY, Base64.getEncoder().encodeToString(otherStaticKey));
-      secrets.delete(UNPAIRED);
-    } catch (NodeError e) {
-      throw new IllegalStateException("cannot keep the other side's key: " + e.getMessage(), e);
+    synchronized (pins) {
+      if (unpaired().isPresent() || openCode().isPresent()
+          || !secrets.get(PASTED).equals(Optional.ofNullable(pastedMark))) {
+        // unpaired, or another code made or pasted, since the key check: this must not bring the
+        // old pairing back
+        return;
+      }
+      try {
+        secrets.put(OTHER_KEY, Base64.getEncoder().encodeToString(otherStaticKey));
+      } catch (NodeError e) {
+        throw new IllegalStateException("cannot keep the other side's key: " + e.getMessage(), e);
+      }
+    }
+  }
+
+  /** {@return whether this is the key of the side paired with now} */
+  boolean isPinned(byte[] otherStaticKey) {
+    synchronized (pins) {
+      return isPaired() && secrets.get(OTHER_KEY)
+          .equals(Optional.of(Base64.getEncoder().encodeToString(otherStaticKey)));
     }
   }
 

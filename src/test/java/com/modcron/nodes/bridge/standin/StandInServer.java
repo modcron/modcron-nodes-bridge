@@ -711,6 +711,17 @@ public final class StandInServer implements AutoCloseable {
     running.get(pairing).side().membersChanged();
   }
 
+  private volatile java.util.function.Consumer<String> afterSecretRead = name -> {};
+
+  /**
+   * Runs after each read of a pairing secret, before the reader has the value.
+   *
+   * @param then given the secret's name
+   */
+  public void afterSecretRead(java.util.function.Consumer<String> then) {
+    afterSecretRead = then;
+  }
+
   private volatile boolean refuseNudges;
 
   /**
@@ -1196,7 +1207,9 @@ public final class StandInServer implements AutoCloseable {
       return new OwnSecrets() {
         @Override
         public Optional<String> get(String name) {
-          return secrets.get(name);
+          Optional<String> value = secrets.get(name);
+          afterSecretRead.accept(name);
+          return value;
         }
 
         @Override

@@ -159,6 +159,8 @@ public final class Side implements AutoCloseable {
   /** The pasted code the keys were made with, stripped; null when none. */
   private volatile String keysCode;
   private String lastCodeProblem;
+  /** Held while the pinned key is written, and while a connection that opened is said as up. */
+  private final Object pins = new Object();
   private final IdBook seen;
   private final IdBook firstSent;
   private final Sending sending;
@@ -192,7 +194,7 @@ public final class Side implements AutoCloseable {
     this.settings = settings;
     this.clock = clock;
     this.keys = new PairingKeys(host.secrets(), settings.pastedCode(), clock, random,
-        host::serverName);
+        host::serverName, pins);
     this.keysCode = stripped(settings.pastedCode());
     if (settings.role() == Role.CONNECT && address() == null) {
       throw new NodeError("Connecting needs the other side's address: give one, or paste a"
@@ -782,7 +784,7 @@ public final class Side implements AutoCloseable {
         return;
       }
       try {
-        next = new PairingKeys(host.secrets(), now, clock, random, host::serverName);
+        next = new PairingKeys(host.secrets(), now, clock, random, host::serverName, pins);
       } catch (NodeError | RuntimeException e) {
         cannotUse(sentence(e.getMessage()));
         return;
@@ -867,8 +869,7 @@ public final class Side implements AutoCloseable {
     }
     Session session = current;
     if (session != null && session.isOpen()) {
-      session.closeUnpaired("'" + host.serverName() + "' unpaired this pairing: make a new"
-          + " pairing code to pair again");
+      session.closeUnpaired(unpairedBye());
     }
     try {
       keys.unpair();
@@ -882,13 +883,21 @@ public final class Side implements AutoCloseable {
     unpairedHere(session);
   }
 
+  /** The bye of a connection closed because this side unpaired. */
+  private String unpairedBye() {
+    return "'" + host.serverName() + "' unpaired this pairing: make a new pairing code to pair"
+        + " again";
+  }
+
   private void unpairedHere(Session session) {
     if (session != null) {
       session.close("unpaired here");
     }
     stopDialling();
-    changed(new Status(host.pairingName(), Status.State.UNPAIRED, status.otherSide(),
-        clock.instant(), unpairedWords(null)));
+    synchronized (pins) {
+      changed(new Status(host.pairingName(), Status.State.UNPAIRED, status.otherSide(),
+          clock.instant(), unpairedWords(null)));
+    }
   }
 
   /**
@@ -960,6 +969,13 @@ public final class Side implements AutoCloseable {
         session.close("this side is stopping");
         return;
       }
+      // its key was checked at the handshake: an Unpair, or a new code, may have come since.
+      // current is set before this look, and an Unpair notes itself before it reads current, so
+      // one of the two tells the other side
+      if (!keys.isPinned(session.otherStaticKey())) {
+        notPinnedAnyMore(session, older);
+        return;
+      }
       if (older != null && older != session) {
         host.log().info("A newer connection from " + other.name() + " replaced the one before;"
             + " what was in flight goes again on it");
@@ -970,18 +986,37 @@ public final class Side implements AutoCloseable {
       }
       sending.attach(session);
       sendOffers(session);
-      if (!session.isOpen() || current != session) {
-        return; // closed meanwhile (an Unpair, a newer connection): its close said what is so
+      synchronized (pins) {
+        if (!session.isOpen() || current != session
+            || !keys.isPinned(session.otherStaticKey())) {
+          return; // closed meanwhile (an Unpair, a newer connection): its close said what is so
+        }
+        Status.OtherSide from = new Status.OtherSide(other.kind().wire(), other.name(), other.id());
+        if (status.state() == Status.State.UP) {
+          // each up has its down, also when the pairing was never without a connection: the
+          // close of the connection replaced says nothing
+          changed(new Status(host.pairingName(), Status.State.DOWN, from, clock.instant(),
+              REPLACED));
+        }
+        changed(new Status(host.pairingName(), Status.State.UP, from, clock.instant(), null));
       }
-      Status.OtherSide from = new Status.OtherSide(other.kind().wire(), other.name(), other.id());
-      if (status.state() == Status.State.UP) {
-        // each up has its down, also when the pairing was never without a connection: the close of
-        // the connection replaced says nothing
-        changed(new Status(host.pairingName(), Status.State.DOWN, from, clock.instant(),
-            REPLACED));
-      }
-      changed(new Status(host.pairingName(), Status.State.UP, from, clock.instant(), null));
       offerAgainToSenders();
+    }
+
+    /** A connection whose pairing ended while it was opening: never up, and told why. */
+    private void notPinnedAnyMore(Session session, Session older) {
+      if (current == session) {
+        current = older;
+      }
+      boolean unpairedHere = keys.unpaired().filter(u -> u.by() == null).isPresent();
+      for (Session ended : older == null || older == session ? List.of(session)
+          : List.of(session, older)) {
+        if (unpairedHere) {
+          ended.closeUnpaired(unpairedBye());
+        } else {
+          ended.close("the pairing this connection was made with has ended here");
+        }
+      }
     }
 
     @Override
