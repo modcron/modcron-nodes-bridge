@@ -117,6 +117,7 @@ longer than about ten minutes.
   "the server has no memory to send now" instead of saying that the connection is closed. The connection is still
   ended and opened again, as before. A server that connects shows these words on a Modcron version with Node API 0.25;
   a server that listens shows them only from a later Modcron version, and until then says that the connection closed.
+  Built on Modcron Bridge for Java 0.3.2 and Node API 0.17.0.
 - **0.7.5:** A new pairing code that has already expired is now refused as soon as it is pasted, and an earlier
   pairing goes on as it was, also after a restart. Before, pasting such a code could end a working pairing. The words
   give the code's expiry and this server's time, so a wrong server clock can be seen. With no earlier pairing and no
