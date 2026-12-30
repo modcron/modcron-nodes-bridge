@@ -855,7 +855,7 @@ public final class StandInServer implements AutoCloseable {
       });
       session.addMessageHandler(String.class,
           (MessageHandler.Whole<String>) text -> handler.text(connection, text));
-      handler.opened(connection);
+      handler.opened(server.refusable(connection));
       connection.handler = handler;
       if (!server.running.containsValue(taking) && !server.leaveConnectionsOpenWhenStopped) {
         connection.close(1013, "The endpoint stopped: connect again shortly"); // stopped meanwhile
@@ -1006,6 +1006,22 @@ public final class StandInServer implements AutoCloseable {
       }
     }
     return null;
+  }
+
+  private volatile String refusedSend;
+
+  /**
+   * Makes the connections of this server's listener take no frame: {@code trySend} answers so,
+   * and on a Node API without it {@code send} answers false.
+   *
+   * @param result the name of the {@code SendResult}, or null: frames are taken again
+   */
+  public void refuseSends(String result) {
+    refusedSend = result;
+  }
+
+  private WebSocketConnection refusable(WebSocketConnection connection) {
+    return SendResults.connection(connection, () -> refusedSend);
   }
 
   /** Cuts every bridge connection of this server at once, as a network failure would. */

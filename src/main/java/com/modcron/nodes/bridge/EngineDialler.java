@@ -51,9 +51,7 @@ final class EngineDialler implements Dialler {
           public CompletableFuture<Void> send(ByteBuffer message) {
             byte[] bytes = new byte[message.remaining()];
             message.get(bytes);
-            return connection.send(bytes) ? CompletableFuture.completedFuture(null)
-                : CompletableFuture.failedFuture(new IllegalStateException(
-                    "the connection is closed"));
+            return FrameSend.send(connection, bytes, "the connection is closed");
           }
 
           @Override
