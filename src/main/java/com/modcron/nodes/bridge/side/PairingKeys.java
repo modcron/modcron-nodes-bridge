@@ -163,8 +163,12 @@ public final class PairingKeys implements Pairing {
     if (!words.startsWith(EXPIRED) || words.indexOf(';') < 0) {
       return PairingWords.brief(words);
     }
-    return "Pairing code" + words.substring("This pairing code".length(), words.indexOf(';'))
-        + ": new code, or check the clock";
+    String when = words.substring("This pairing code".length(), words.indexOf(';'));
+    // with two dates the line is over 120 characters, and its end, the way out, would be cut off
+    if (words.startsWith("-", EXPIRED.length() + 4)) {
+      when = when.replace(" by this server's clock", "");
+    }
+    return "Pairing code" + when + ": new code, or check the clock";
   }
 
   /** {@return whether there is neither a pinned key nor an open code to pair with} */

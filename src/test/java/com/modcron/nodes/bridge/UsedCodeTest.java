@@ -31,7 +31,8 @@ class UsedCodeTest {
   static final String EXPIRED = "This pairing code expired at " + TIME + " by this server's clock"
       + " \\(now " + TIME + "\\); make a new code on 'test-app', or check this server's clock\\.";
 
-  static final String EXPIRED_BRIEF = "Pairing code expired at " + TIME + " by this server's clock"
+  static final String EXPIRED_BRIEF = "Pairing code expired at " + TIME
+      + "( by this server's clock)?"
       + " \\(now " + TIME + "\\): new code, or check the clock";
 
   @TempDir Path dir;
@@ -175,6 +176,21 @@ class UsedCodeTest {
       await(() -> String.valueOf(maker.statusText("out")).contains("not paired"),
           Duration.ofSeconds(20), "the knock is refused: " + maker.statusText("out"));
       assertThat(TwoServers.up(listener, "in")).isFalse();
+    }
+  }
+
+  @Test
+  void aCodeExpiredDaysAgoByThisClockKeepsTheWayOutInTheStatusLine() throws Exception {
+    try (TestApp app = new TestApp(dir.resolve("app"), FAST);
+        StandInServer server = new StandInServer("modcron", dir.resolve("server"))) {
+      app.start();
+      server.pairing("app", TwoServers.connecting(
+          app.pairingCode(URI.create("ws://127.0.0.1:" + app.port() + "/modcron-bridge"))));
+      server.clock().advance(Duration.ofDays(2));
+      server.start();
+      String date = "[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC";
+      assertThat(server.statusText("app")).matches("Pairing code expired at " + date + " \\(now "
+          + date + "\\): new code, or check the clock");
     }
   }
 
