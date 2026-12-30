@@ -21,6 +21,8 @@ class UsedCodeTest {
 
   private static final String TIME = "([0-9-]{10} )?[0-9]{2}:[0-9]{2} UTC";
 
+  private static final String DATED = "[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC";
+
   static final String USED = "This pairing code was already used or has expired (a code is valid for 10 minutes, once): "
       + "make a new one on '%s' and paste it again.";
 
@@ -31,9 +33,13 @@ class UsedCodeTest {
   static final String EXPIRED = "This pairing code expired at " + TIME + " by this server's clock"
       + " \\(now " + TIME + "\\); make a new code on 'test-app', or check this server's clock\\.";
 
-  static final String EXPIRED_BRIEF = "Pairing code expired at " + TIME
-      + "( by this server's clock)?"
-      + " \\(now " + TIME + "\\): new code, or check the clock";
+  /**
+   * The short words for a status line: times alone go with "by this server's clock", dates (a code
+   * that expired on another day) go without, so that the line stays whole.
+   */
+  static final String EXPIRED_BRIEF = "Pairing code expired at ([0-9]{2}:[0-9]{2} UTC by this"
+      + " server's clock \\(now [0-9]{2}:[0-9]{2} UTC\\)|" + DATED + " \\(now " + DATED
+      + "\\)): new code, or check the clock";
 
   @TempDir Path dir;
 
@@ -188,9 +194,8 @@ class UsedCodeTest {
           app.pairingCode(URI.create("ws://127.0.0.1:" + app.port() + "/modcron-bridge"))));
       server.clock().advance(Duration.ofDays(2));
       server.start();
-      String date = "[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC";
-      assertThat(server.statusText("app")).matches("Pairing code expired at " + date + " \\(now "
-          + date + "\\): new code, or check the clock");
+      assertThat(server.statusText("app")).matches("Pairing code expired at " + DATED + " \\(now "
+          + DATED + "\\): new code, or check the clock");
     }
   }
 
