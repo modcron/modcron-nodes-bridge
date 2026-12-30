@@ -961,18 +961,27 @@ public final class Side implements AutoCloseable {
   private final class Listener implements SessionListener {
     @Override
     public void opened(Session session, Hello other) {
-      Session older = current;
-      current = session;
+      // its key was checked at the handshake: an Unpair, or a new code, may have come since.
+      // Looked at again, and made current only if it still holds, under the lock an Unpair writes
+      // its note under: an Unpair before this finds the note here, one after it finds the
+      // connection and tells it. So a connection of an ended pairing is never current, not even
+      // for a moment
+      Session older;
+      boolean pinned;
+      synchronized (pins) {
+        pinned = keys.isPinned(session.otherStaticKey());
+        older = current;
+        if (pinned) {
+          current = session;
+        }
+      }
       if (closed) {
         // stopped while this connection's handshake was under way: close() did not see it, so it
         // is closed here and the other side connects again to the pairing that runs now
         session.close("this side is stopping");
         return;
       }
-      // its key was checked at the handshake: an Unpair, or a new code, may have come since.
-      // current is set before this look, and an Unpair notes itself before it reads current, so
-      // one of the two tells the other side
-      if (!keys.isPinned(session.otherStaticKey())) {
+      if (!pinned) {
         notPinnedAnyMore(session, older);
         return;
       }
@@ -1005,12 +1014,11 @@ public final class Side implements AutoCloseable {
 
     /** A connection whose pairing ended while it was opening: never up, and told why. */
     private void notPinnedAnyMore(Session session, Session older) {
-      if (current == session) {
-        current = older;
-      }
       boolean unpairedHere = keys.unpaired().filter(u -> u.by() == null).isPresent();
-      for (Session ended : older == null || older == session ? List.of(session)
-          : List.of(session, older)) {
+      // an earlier connection goes too only if its key is no longer the pinned one either
+      boolean olderEnded = older != null && older != session
+          && !keys.isPinned(older.otherStaticKey());
+      for (Session ended : olderEnded ? List.of(session, older) : List.of(session)) {
         if (unpairedHere) {
           ended.closeUnpaired(unpairedBye());
         } else {
