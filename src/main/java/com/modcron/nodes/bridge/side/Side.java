@@ -909,6 +909,8 @@ public final class Side implements AutoCloseable {
     }
   }
 
+  private static final String REPLACED = "replaced by a newer connection";
+
   private final class Listener implements SessionListener {
     @Override
     public void opened(Session session, Hello other) {
@@ -923,7 +925,7 @@ public final class Side implements AutoCloseable {
       if (older != null && older != session) {
         host.log().info("A newer connection from " + other.name() + " replaced the one before;"
             + " what was in flight goes again on it");
-        older.close("replaced by a newer connection");
+        older.close(REPLACED);
       }
       if (connector != null) {
         connector.opened();
@@ -933,9 +935,14 @@ public final class Side implements AutoCloseable {
       if (!session.isOpen() || current != session) {
         return; // closed meanwhile (an Unpair, a newer connection): its close said what is so
       }
-      changed(new Status(host.pairingName(), Status.State.UP,
-          new Status.OtherSide(other.kind().wire(), other.name(), other.id()), clock.instant(),
-          null));
+      Status.OtherSide from = new Status.OtherSide(other.kind().wire(), other.name(), other.id());
+      if (status.state() == Status.State.UP) {
+        // each up has its down, also when the pairing was never without a connection: the close of
+        // the connection replaced says nothing
+        changed(new Status(host.pairingName(), Status.State.DOWN, from, clock.instant(),
+            REPLACED));
+      }
+      changed(new Status(host.pairingName(), Status.State.UP, from, clock.instant(), null));
       offerAgainToSenders();
     }
 
