@@ -722,6 +722,18 @@ public final class StandInServer implements AutoCloseable {
     afterSecretRead = then;
   }
 
+  private final Map<String, OwnSecrets> keptSecrets = new ConcurrentHashMap<>();
+
+  /**
+   * {@return the secrets the running pairing reads and writes, for a test that changes them behind
+   * its back}
+   *
+   * @param pairing its name
+   */
+  public OwnSecrets secrets(String pairing) {
+    return keptSecrets.get(pairing);
+  }
+
   private volatile boolean refuseNudges;
 
   /**
@@ -1009,6 +1021,7 @@ public final class StandInServer implements AutoCloseable {
     Host(String pairing) {
       this.pairing = pairing;
       this.secrets = new FileSecrets(dataDir.resolve("secrets").resolve(pairing + ".json"));
+      keptSecrets.put(pairing, secrets);
     }
 
     @Override

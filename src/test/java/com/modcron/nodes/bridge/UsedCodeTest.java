@@ -200,6 +200,32 @@ class UsedCodeTest {
   }
 
   @Test
+  void anExpiredCodePastedWhileACodeMadeHereIsOpenLeavesThatOneToPairWith() throws Exception {
+    try (TestApp app = new TestApp(dir.resolve("app"), FAST);
+        TestApp other = new TestApp(dir.resolve("other"), FAST);
+        StandInServer server = new StandInServer("modcron", dir.resolve("server"))) {
+      app.start();
+      other.start();
+      server.tune(t -> t.times(FAST, Duration.ofMillis(50), Duration.ofMillis(100)));
+      server.pairing("app", new BridgePairing(ServiceRole.CONNECT, null, null,
+          "ws://127.0.0.1:" + app.port() + "/modcron-bridge", null, null, 64, 4));
+      server.start();
+      String late = other.pairingCode(
+          URI.create("ws://127.0.0.1:" + other.port() + "/modcron-bridge"));
+      // the other side's code has run out by this server's clock; the one made now here has not
+      server.clock().advance(Duration.ofMinutes(11));
+      String made = server.side("app").makeCode().text();
+      server.pasteCode("app", late);
+      await(() -> server.logLines().stream().anyMatch(line -> line.matches(".*" + EXPIRED + ".*")),
+          Duration.ofSeconds(20), "the expired code is said: " + server.logLines());
+      assertThat(String.valueOf(server.statusText("app"))).doesNotContain("expired");
+      app.bridge().pairWith(made);
+      await(() -> TwoServers.up(server, "app"), Duration.ofSeconds(60),
+          "paired with the code made here: " + server.statusText("app"));
+    }
+  }
+
+  @Test
   void aStrangersKeyIsNotSaidToBeUsed() throws Exception {
     try (TestApp app = new TestApp(dir.resolve("app"), FAST);
         StandInServer server = new StandInServer("modcron", dir.resolve("server"))) {
