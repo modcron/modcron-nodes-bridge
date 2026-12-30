@@ -853,6 +853,8 @@ public final class StandInServer implements AutoCloseable {
         }
         handler.binary(connection, bytes);
       });
+      session.addMessageHandler(String.class,
+          (MessageHandler.Whole<String>) text -> handler.text(connection, text));
       handler.opened(connection);
       connection.handler = handler;
       if (!server.running.containsValue(taking) && !server.leaveConnectionsOpenWhenStopped) {
