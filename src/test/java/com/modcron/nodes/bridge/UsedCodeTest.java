@@ -4,6 +4,7 @@ package com.modcron.nodes.bridge;
 import static com.modcron.nodes.bridge.TwoServers.await;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.modcron.bridge.protocol.pairing.PairingCode;
 import com.modcron.bridge.protocol.session.Timing;
 import com.modcron.node.ServiceRole;
 import com.modcron.nodes.bridge.standin.StandInNode;
@@ -12,6 +13,8 @@ import com.modcron.nodes.bridge.standin.TestApp;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -19,7 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 class UsedCodeTest {
   static final Timing FAST = new Timing(Duration.ofMillis(200), Duration.ofMillis(800));
 
-  private static final String TIME = "([0-9-]{10} )?[0-9]{2}:[0-9]{2} UTC";
+  private static final String TIME = "[0-9]{2}:[0-9]{2} UTC";
 
   private static final String DATED = "[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC";
 
@@ -29,17 +32,30 @@ class UsedCodeTest {
   static final String BRIEF =
       "Pairing code already used or expired: make a new one on 'test-app' and paste it again";
 
-  /** The words for a code whose own time has passed, known without asking the other side. */
-  static final String EXPIRED = "This pairing code expired at " + TIME + " by this server's clock"
-      + " \\(now " + TIME + "\\); make a new code on 'test-app', or check this server's clock\\.";
-
   /**
-   * The short words for a status line: times alone go with "by this server's clock", dates (a code
-   * that expired on another day) go without, so that the line stays whole.
+   * {@return the words, as a pattern, for a code whose own time has passed, known without asking
+   * the other side: times alone when it ran out on the day it is now by the server's clock, dates
+   * when on another day}
    */
-  static final String EXPIRED_BRIEF = "Pairing code expired at ([0-9]{2}:[0-9]{2} UTC by this"
-      + " server's clock \\(now [0-9]{2}:[0-9]{2} UTC\\)|" + DATED + " \\(now " + DATED
-      + "\\)): new code, or check the clock";
+  private static String expired(String code, StandInServer server) {
+    String time = sameDay(code, server) ? TIME : DATED;
+    return "This pairing code expired at " + time + " by this server's clock \\(now " + time
+        + "\\); make a new code on 'test-app', or check this server's clock\\.";
+  }
+
+  /** {@return the short words of the same for a status line, as a pattern} */
+  private static String expiredBrief(String code, StandInServer server) {
+    String time = sameDay(code, server) ? TIME : DATED;
+    // with dates the line leaves out whose clock, to stay whole
+    String whose = sameDay(code, server) ? " by this server's clock" : "";
+    return "Pairing code expired at " + time + whose + " \\(now " + time
+        + "\\): new code, or check the clock";
+  }
+
+  private static boolean sameDay(String code, StandInServer server) {
+    return LocalDate.ofInstant(PairingCode.parse(code).expires(), ZoneOffset.UTC)
+        .equals(LocalDate.ofInstant(server.clock().instant(), ZoneOffset.UTC));
+  }
 
   @TempDir Path dir;
 
@@ -106,10 +122,10 @@ class UsedCodeTest {
       server.clock().advance(Duration.ofMinutes(11));
       server.start();
       // known from the code itself: said by the time the pairing has started, with no answer needed
-      assertThat(server.statusText("app")).matches(EXPIRED_BRIEF);
+      assertThat(server.statusText("app")).matches(expiredBrief(code, server));
       assertThat(server.statuses()).anyMatch(
-          s -> s.message().payload().path("reason").asString("").matches(EXPIRED));
-      assertThat(server.logLines()).anyMatch(line -> line.matches(".*" + EXPIRED + ".*"));
+          s -> s.message().payload().path("reason").asString("").matches(expired(code, server)));
+      assertThat(server.logLines()).anyMatch(line -> line.matches(".*" + expired(code, server) + ".*"));
       assertThat(app.accepted()).isZero();
     }
   }
@@ -127,10 +143,10 @@ class UsedCodeTest {
       server.start();
       server.clock().advance(Duration.ofMinutes(11));
       server.pasteCode("app", code);
-      await(() -> String.valueOf(server.statusText("app")).matches(EXPIRED_BRIEF),
+      await(() -> String.valueOf(server.statusText("app")).matches(expiredBrief(code, server)),
           Duration.ofSeconds(20),
           "the expired code is said: " + server.statusText("app"));
-      assertThat(server.logLines()).anyMatch(line -> line.matches(".*" + EXPIRED + ".*"));
+      assertThat(server.logLines()).anyMatch(line -> line.matches(".*" + expired(code, server) + ".*"));
       assertThat(TwoServers.up(server, "app")).isFalse();
     }
   }
@@ -152,7 +168,7 @@ class UsedCodeTest {
           URI.create("ws://127.0.0.1:" + other.port() + "/modcron-bridge"));
       server.clock().advance(Duration.ofMinutes(11));
       server.pasteCode("app", late);
-      await(() -> server.logLines().stream().anyMatch(line -> line.matches(".*" + EXPIRED + ".*")),
+      await(() -> server.logLines().stream().anyMatch(line -> line.matches(".*" + expired(late, server) + ".*")),
           Duration.ofSeconds(20), "the expired code is said: " + server.logLines());
       assertThat(TwoServers.up(server, "app")).isTrue();
       // and after a restart, with the expired code still in the settings
@@ -190,12 +206,14 @@ class UsedCodeTest {
     try (TestApp app = new TestApp(dir.resolve("app"), FAST);
         StandInServer server = new StandInServer("modcron", dir.resolve("server"))) {
       app.start();
-      server.pairing("app", TwoServers.connecting(
-          app.pairingCode(URI.create("ws://127.0.0.1:" + app.port() + "/modcron-bridge"))));
+      String code = app.pairingCode(URI.create("ws://127.0.0.1:" + app.port() + "/modcron-bridge"));
+      server.pairing("app", TwoServers.connecting(code));
       server.clock().advance(Duration.ofDays(2));
       server.start();
       assertThat(server.statusText("app")).matches("Pairing code expired at " + DATED + " \\(now "
           + DATED + "\\): new code, or check the clock");
+      assertThat(server.logLines())
+          .anyMatch(line -> line.matches(".*" + expired(code, server) + ".*"));
     }
   }
 
@@ -216,7 +234,7 @@ class UsedCodeTest {
       server.clock().advance(Duration.ofMinutes(11));
       String made = server.side("app").makeCode().text();
       server.pasteCode("app", late);
-      await(() -> server.logLines().stream().anyMatch(line -> line.matches(".*" + EXPIRED + ".*")),
+      await(() -> server.logLines().stream().anyMatch(line -> line.matches(".*" + expired(late, server) + ".*")),
           Duration.ofSeconds(20), "the expired code is said: " + server.logLines());
       assertThat(String.valueOf(server.statusText("app"))).doesNotContain("expired");
       app.bridge().pairWith(made);
