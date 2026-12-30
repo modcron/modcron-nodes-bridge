@@ -696,7 +696,7 @@ public final class Side implements AutoCloseable {
       case UP -> "Up: " + now.otherSide().name() + (waiting > 0 ? ", " + waiting + " waiting" : "");
       case STARTING -> settings.role() == Role.LISTEN && !keys.isPaired()
           ? "Waiting for the other side to pair" : "Starting";
-      case UNPAIRED -> PairingWords.brief(now.reason());
+      case UNPAIRED -> PairingKeys.brief(now.reason());
       case DOWN -> now.reason() != null && !PairingWords.brief(now.reason()).equals(now.reason())
           ? PairingWords.brief(now.reason())
           : (now.otherSide() == null ? "The other side" : now.otherSide().name())

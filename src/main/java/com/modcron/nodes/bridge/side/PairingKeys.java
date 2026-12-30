@@ -16,7 +16,11 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -121,9 +125,30 @@ public final class PairingKeys implements Pairing {
     if (!expired) {
       return Optional.empty();
     }
-    String maker = pasted.name();
-    return Optional.of(PairingWords.usedOrExpired(
-        maker.isBlank() ? "the side that made it" : maker));
+    Instant expires = pasted.expires();
+    Instant now = clock.instant();
+    // the date only when the two differ in it, as a clock that is days wrong does
+    DateTimeFormatter time = DateTimeFormatter.ofPattern(
+        LocalDate.ofInstant(expires, ZoneOffset.UTC).equals(LocalDate.ofInstant(now, ZoneOffset.UTC))
+            ? "HH:mm 'UTC'" : "yyyy-MM-dd HH:mm 'UTC'", Locale.ROOT).withZone(ZoneOffset.UTC);
+    String maker = pasted.name().isBlank() ? "the side that made it" : "'" + pasted.name() + "'";
+    return Optional.of(EXPIRED + time.format(expires) + " by this server's clock (now "
+        + time.format(now) + "); make a new code on " + maker + ", or check this server's clock.");
+  }
+
+  private static final String EXPIRED = "This pairing code expired at ";
+
+  /**
+   * {@return the words of an expired code shortened for a status line; any other words as they are}
+   *
+   * @param words what {@link #refusedPaste} or the other side said
+   */
+  static String brief(String words) {
+    if (!words.startsWith(EXPIRED) || words.indexOf(';') < 0) {
+      return PairingWords.brief(words);
+    }
+    return "Pairing code" + words.substring("This pairing code".length(), words.indexOf(';'))
+        + ": new code, or check the clock";
   }
 
   /** {@return whether there is neither a pinned key nor an open code to pair with} */

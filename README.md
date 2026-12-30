@@ -42,7 +42,7 @@ expired is said so, on the side that pasted it: "Pairing code already used or ex
 and paste it again". It is one status, not one per retry, and the node log says it too.
 
 When the code's own time shows it has expired, this is said as soon as the code is pasted, without asking the other side,
-and an earlier pairing is left as it was. Whether a code was already used only the other side knows: the code is taken,
+and an earlier pairing is left as it was. The words give the code's expiry and this server's time ("This pairing code expired at 00:52 UTC by this server's clock (now 01:02 UTC); …"), so a server with a wrong clock can be seen: there is no grace time. Whether a code was already used only the other side knows: the code is taken,
 and its refusal at the first connection is what the status and the node log say. Saving the code itself is always
 accepted; read the status line of the pairing after pasting.
 

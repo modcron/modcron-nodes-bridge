@@ -19,11 +19,20 @@ import org.junit.jupiter.api.io.TempDir;
 class UsedCodeTest {
   static final Timing FAST = new Timing(Duration.ofMillis(200), Duration.ofMillis(800));
 
+  private static final String TIME = "([0-9-]{10} )?[0-9]{2}:[0-9]{2} UTC";
+
   static final String USED = "This pairing code was already used or has expired (a code is valid for 10 minutes, once): "
       + "make a new one on '%s' and paste it again.";
 
   static final String BRIEF =
       "Pairing code already used or expired: make a new one on 'test-app' and paste it again";
+
+  /** The words for a code whose own time has passed, known without asking the other side. */
+  static final String EXPIRED = "This pairing code expired at " + TIME + " by this server's clock"
+      + " \\(now " + TIME + "\\); make a new code on 'test-app', or check this server's clock\\.";
+
+  static final String EXPIRED_BRIEF = "Pairing code expired at " + TIME + " by this server's clock"
+      + " \\(now " + TIME + "\\): new code, or check the clock";
 
   @TempDir Path dir;
 
@@ -89,12 +98,11 @@ class UsedCodeTest {
       server.status("status", new BridgeStatus.Config("app"));
       server.clock().advance(Duration.ofMinutes(11));
       server.start();
-      String words = USED.formatted("test-app");
       // known from the code itself: said by the time the pairing has started, with no answer needed
-      assertThat(server.statusText("app")).isEqualTo(BRIEF);
+      assertThat(server.statusText("app")).matches(EXPIRED_BRIEF);
       assertThat(server.statuses()).anyMatch(
-          s -> s.message().payload().path("reason").asString("").equals(words));
-      assertThat(server.logLines()).anyMatch(line -> line.contains(words));
+          s -> s.message().payload().path("reason").asString("").matches(EXPIRED));
+      assertThat(server.logLines()).anyMatch(line -> line.matches(".*" + EXPIRED + ".*"));
       assertThat(app.accepted()).isZero();
     }
   }
@@ -112,9 +120,9 @@ class UsedCodeTest {
       server.start();
       server.clock().advance(Duration.ofMinutes(11));
       server.pasteCode("app", code);
-      await(() -> String.valueOf(server.statusText("app")).equals(BRIEF), Duration.ofSeconds(20),
+      await(() -> String.valueOf(server.statusText("app")).matches(EXPIRED_BRIEF), Duration.ofSeconds(20),
           "the expired code is said: " + server.statusText("app"));
-      assertThat(server.logLines()).anyMatch(line -> line.contains(USED.formatted("test-app")));
+      assertThat(server.logLines()).anyMatch(line -> line.matches(".*" + EXPIRED + ".*"));
       assertThat(TwoServers.up(server, "app")).isFalse();
     }
   }
@@ -136,8 +144,7 @@ class UsedCodeTest {
           URI.create("ws://127.0.0.1:" + other.port() + "/modcron-bridge"));
       server.clock().advance(Duration.ofMinutes(11));
       server.pasteCode("app", late);
-      String words = USED.formatted("test-app");
-      await(() -> server.logLines().stream().anyMatch(line -> line.contains(words)),
+      await(() -> server.logLines().stream().anyMatch(line -> line.matches(".*" + EXPIRED + ".*")),
           Duration.ofSeconds(20), "the expired code is said: " + server.logLines());
       assertThat(TwoServers.up(server, "app")).isTrue();
       // and after a restart, with the expired code still in the settings
@@ -163,7 +170,7 @@ class UsedCodeTest {
       listener.clock().advance(Duration.ofMinutes(11));
       listener.redeployPairing("in", new BridgePairing(ServiceRole.LISTEN, null, "/in", null, code,
           null, 64, 4));
-      assertThat(listener.statusText("in")).startsWith("Pairing code already used or expired");
+      assertThat(listener.statusText("in")).startsWith("Pairing code expired at ");
       await(() -> String.valueOf(maker.statusText("out")).contains("not paired"),
           Duration.ofSeconds(20), "the knock is refused: " + maker.statusText("out"));
       assertThat(TwoServers.up(listener, "in")).isFalse();
