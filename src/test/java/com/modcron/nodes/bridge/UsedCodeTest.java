@@ -127,10 +127,9 @@ class UsedCodeTest {
       app.start();
       other.start();
       server.tune(t -> t.times(FAST, Duration.ofMillis(50), Duration.ofMillis(100)));
-      URI address = URI.create("ws://127.0.0.1:" + app.port() + "/modcron-bridge");
-      // the address is set on the pairing, so a restart does not take it from the code pasted last
-      server.pairing("app", new BridgePairing(ServiceRole.CONNECT, null, null, address.toString(),
-          app.pairingCode(address), null, 64, 4));
+      // no address set on the pairing: it comes from the code
+      server.pairing("app", TwoServers.connecting(
+          app.pairingCode(URI.create("ws://127.0.0.1:" + app.port() + "/modcron-bridge"))));
       server.start();
       await(() -> TwoServers.up(server, "app"), Duration.ofSeconds(20), "paired and up");
       String late = other.pairingCode(

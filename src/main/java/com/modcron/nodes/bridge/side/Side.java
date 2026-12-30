@@ -140,6 +140,8 @@ public final class Side implements AutoCloseable {
     void beforeWrite(String file) throws java.io.IOException;
   }
 
+  private static final String ADDRESS_FILE = "code-address";
+
   private static final String SOFTWARE = "modcron-nodes-bridge/"
       + (Side.class.getPackage().getImplementationVersion() == null ? "dev"
           : Side.class.getPackage().getImplementationVersion());
@@ -199,6 +201,7 @@ public final class Side implements AutoCloseable {
     this.scheduler = Executors.newScheduledThreadPool(1, Thread.ofPlatform().daemon()
         .name("bridge-" + host.pairingName()).factory());
     Path data = host.data();
+    keepAddress(keys);
     this.seen = IdBook.open(data.resolve("taken.ids"), Duration.ofHours(24), clock,
         settings.disk());
     this.firstSent = IdBook.open(data.resolve("sent.ids"), Duration.ofDays(2), clock,
@@ -220,8 +223,42 @@ public final class Side implements AutoCloseable {
   }
 
   private URI address() {
-    return settings.address() != null ? settings.address()
-        : keys.pasted() != null ? keys.pasted().address() : null;
+    if (settings.address() != null) {
+      return settings.address();
+    }
+    if (keys.refusedPaste().isPresent()) {
+      // an expired code gives no address either: an earlier pairing goes on where it was
+      Optional<URI> kept = keptAddress();
+      if (kept.isPresent()) {
+        return kept.get();
+      }
+    }
+    return keys.pasted() != null ? keys.pasted().address() : null;
+  }
+
+  /** Keeps the address of the code pairing uses, for when a later code in its place has expired. */
+  private void keepAddress(PairingKeys used) {
+    if (used.refusedPaste().isPresent() || used.pasted() == null
+        || used.pasted().address() == null) {
+      return;
+    }
+    try {
+      Files.writeString(host.data().resolve(ADDRESS_FILE), used.pasted().address().toString());
+    } catch (IOException e) {
+      host.log().warn("The address from the pairing code could not be kept: " + e.getMessage());
+    }
+  }
+
+  private Optional<URI> keptAddress() {
+    try {
+      Path file = host.data().resolve(ADDRESS_FILE);
+      return Files.exists(file) ? Optional.of(URI.create(Files.readString(file).strip()))
+          : Optional.empty();
+    } catch (IOException | IllegalArgumentException e) {
+      host.log().warn("The address kept from the pairing code could not be read: "
+          + e.getMessage());
+      return Optional.empty();
+    }
   }
 
   /**
@@ -764,6 +801,7 @@ public final class Side implements AutoCloseable {
       } else {
         keys = next;
         keysCode = now;
+        keepAddress(next);
         host.log().info("A new pairing code was pasted: pairing again with "
             + (next.pasted().name() == null ? "the side that made it" : "'" + next.pasted().name()
                 + "'") + ".");
