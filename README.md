@@ -92,17 +92,16 @@ through Bridge In's reply connector; with the listening server stopped, Error fa
 delivered, and three Wait sends delivered once each after its restart; the receiving server's message history
 showing the hops the message made on the sending server; the connecting server restarted with messages waiting.
 
-**With a Modcron server and an app on one machine** (the app on the bridge library, over `wss://` through a TLS proxy on
-the loopback address; with Bridge plugin releases from 0.5.1 to 0.7.4): pairing; 1,000 messages each way and 20 calls, none
-lost and none twice; attachments of a few megabytes on calls; Bridge Status's up and down lines;
-a message over the largest-message
-setting refused in words; a server with a small memory holding back large calls in words; the Modcron server stopped
-for ten minutes with messages waiting; the app stopped and killed during traffic; the proxy reloaded and restarted
-during traffic; a pairing kept across a plugin update and a restart. Also on one machine: with Bridge plugin 0.6.0, an
-attachment of 100,000,000 bytes from the app, the same bytes on arrival; with Bridge plugin 0.4.0, over `ws://`
-without the proxy, Unpair from either side.
+**With a Modcron server and an app on one machine** (Bridge plugin 0.7.6 with the server program of Modcron 26.12.0,
+not its container image, the app on the bridge library 0.3.2, over `wss://` through a TLS proxy on the loopback
+address): pairing; 1,000 messages each way and 20 calls, none lost and none twice; attachments of a few megabytes on
+calls; Bridge Status's up and down lines; a message over the largest-message setting refused in words; a server with a
+small memory holding back large calls in words; the Modcron server stopped for ten minutes with messages waiting; the
+app stopped, and ended without a stop, during traffic; the proxy reloaded and restarted during traffic; a pairing kept
+across a plugin update and a restart; an attachment of 100,000,000 bytes from the app, the same bytes on arrival. Over
+`ws://` without the proxy: Unpair from either side.
 
-**Not yet tried on real servers:** two separate machines; a slow receiver holding back the sender; a call into a
+**Not run:** two separate machines; a slow receiver holding back the sender; a call into a
 Bridge In with nothing on its reply connector; a changed window setting; a listener other than the standard one; runs
 longer than about ten minutes.
 
