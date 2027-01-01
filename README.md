@@ -112,6 +112,22 @@ longer than about ten minutes.
 
 ## Changes
 
+- **Unreleased:** the plugin now carries the bridge protocol of Modcron Bridge for Java 0.4.0. The protocol version
+  is the same as before, and the plugin has no new setting.
+  - The goodbye that says why a side closes, or that it has unpaired, now reaches the other end also while this side
+    is sending an attachment chunk after chunk. Before, it could be left out when sending took more than 1 second. One
+    large JSON message already under way still goes first, so on a slow connection the goodbye can still be left out.
+  - The connection's pings, their answers and the ending of a silent connection now start on ordinary threads, so
+    they do not wait for virtual threads that are all in use. What the plugin or the server itself runs on virtual
+    threads, such as closing the WebSocket, can still wait there.
+  - A send that is under way as the connection ends now ends with it. Before, it could wait up to 45 seconds more if
+    the send got no answer.
+  - A side that closes now hears its own reason, also when the other side was quicker to close. Before, it could hear
+    only that the connection closed.
+  - A failure in the check for a silent other side no longer ends the checks, and a connecting pairing goes on
+    dialling whatever fails.
+  - A connecting side whose handshake does not decrypt now also says to check the address.
+  Built on Modcron Bridge for Java 0.4.0 and Node API 0.17.0.
 - **Bridge plugin 0.7.6:** When the server has no memory to send a message on to the other end, Bridge Status now says
   "the server has no memory to send now" instead of saying that the connection is closed. The connection is still
   ended and opened again, as before. A server that connects shows these words on a Modcron version with Node API 0.25;
