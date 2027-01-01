@@ -122,8 +122,8 @@ longer than about ten minutes.
     threads, such as closing the WebSocket, can still wait there.
   - A send that is under way as the connection ends now ends with it. Before, it could wait up to 45 seconds more if
     the send got no answer.
-  - A side that closes now hears its own reason, also when the other side was quicker to close. Before, it could hear
-    only that the connection closed.
+  - A side that closes is now told its own reason, also when the other side was quicker to close. Before, it could be
+    told only that the connection closed.
   - A failure in the check for a silent other side no longer ends the checks, and a connecting pairing goes on
     dialling whatever fails.
   - A connecting side whose handshake does not decrypt now also says to check the address.
